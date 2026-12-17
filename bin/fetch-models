@@ -1,0 +1,12 @@
+#!/bin/bash
+# Fetches openWakeWord's models into a folder, once, for the tests. hark
+# itself downloads the same files when the person asks it to.
+set -euo pipefail
+folder=${1:?Usage: bin/fetch-models <folder>}
+base=https://github.com/dscripka/openWakeWord/releases/download/v0.5.1
+mkdir -p "$folder"
+for model in melspectrogram.onnx embedding_model.onnx hey_jarvis_v0.1.onnx; do
+  [[ -s $folder/$model ]] && continue
+  curl -fsSL --retry 3 -o "$folder/$model.part" "$base/$model"
+  mv "$folder/$model.part" "$folder/$model"
+done

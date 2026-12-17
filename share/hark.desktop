@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Hark
+Comment=Control the desktop by voice with the default agent
+Comment[da]=Styr skrivebordet med stemmen gennem standardagenten
+Comment[nl]=Bedien het bureaublad met je stem via de standaardagent
+Exec=hark
+Icon=hark
+Terminal=false
+Categories=Utility;Accessibility;
+Keywords=voice;speech;wake word;agent;accessibility;
+Keywords[nl]=stem;spraak;activeringswoord;agent;toegankelijkheid;
+StartupWMClass=hark
