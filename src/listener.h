@@ -7,6 +7,8 @@
 
 #include "wakeword.h"
 
+#include <deque>
+
 // The microphone, always open while listening: it waits for the wake word,
 // then captures what the person says until they pause. It runs on a thread of
 // its own, so the models never hold up the window.
@@ -65,7 +67,9 @@ private:
     int m_msSinceWake = 1 << 20;
 
     QByteArray m_capture;
-    double m_noiseFloor = 0;
+    // Before anything is learned, a quiet room's level.
+    double m_noiseFloor = 60;
+    std::deque<double> m_recent;
     int m_captureMs = 0;
     int m_startTimeoutMs = 5000;
     int m_speechMs = 0;

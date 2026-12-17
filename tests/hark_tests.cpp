@@ -506,6 +506,41 @@ private slots:
         QCOMPARE(captured.size(), 1);
     }
 
+    void listenerHearsASoftSpeaker() {
+        // Levels as a real laptop microphone gave them: a spike as it opens,
+        // a room at about 30, and a soft request at 600 to 1000 with quieter
+        // stretches between the words.
+        Listener listener({"sleep", "60"});
+        QSignalSpy captured(&listener, &Listener::captured);
+        QSignalSpy nothing(&listener, &Listener::nothingHeard);
+        listener.setMode(Listener::Wake);
+        const QVector<qint16> click = tone(80, 12000);
+        listener.process(click.constData(), int(click.size()));
+        const QVector<qint16> room = tone(3000, 40);
+        listener.process(room.constData(), int(room.size()));
+        listener.setMode(Listener::Capture, 5000);
+        for (int amplitude : {1100, 1300, 300, 200, 1200, 1400, 900, 500}) {
+            const QVector<qint16> part = tone(320, amplitude);
+            listener.process(part.constData(), int(part.size()));
+        }
+        listener.process(room.constData(), int(room.size()));
+        QVERIFY(nothing.isEmpty());
+        QCOMPARE(captured.size(), 1);
+    }
+
+    void listenerSendsABriefSoundRatherThanDropIt() {
+        Listener listener({"sleep", "60"});
+        QSignalSpy captured(&listener, &Listener::captured);
+        listener.setMode(Listener::Wake);
+        const QVector<qint16> room = tone(3000, 40);
+        listener.process(room.constData(), int(room.size()));
+        listener.setMode(Listener::Capture, 2000);
+        const QVector<qint16> word = tone(160, 1000);
+        listener.process(word.constData(), int(word.size()));
+        listener.process(room.constData(), int(room.size()));
+        QCOMPARE(captured.size(), 1);
+    }
+
     void listenerGivesUpWhenNothingIsSaid() {
         Listener listener({"sleep", "60"});
         QSignalSpy nothing(&listener, &Listener::nothingHeard);

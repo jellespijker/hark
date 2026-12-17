@@ -118,12 +118,15 @@ void Listener::chunk(const qint16 *samples, int count) {
     const int ms = count * 1000 / SampleRate;
     if (m_mode == Wake) {
         // The room's quiet level, learned while waiting, so speech is told
-        // from a fan or a fridge rather than from a fixed threshold.
-        if (m_noiseFloor == 0)
-            m_noiseFloor = loudness;
-        else if (loudness < m_noiseFloor * 2)
-            m_noiseFloor = m_noiseFloor * 0.95 + loudness * 0.05;
-        m_noiseFloor = std::max(m_noiseFloor, 30.0);
+        // from a fan or a fridge rather than from a fixed threshold: the
+        // quietest fifth of the last few seconds, which neither speech nor
+        // the click of the microphone opening can pull up.
+        m_recent.push_back(loudness);
+        while (m_recent.size() > 40)
+            m_recent.pop_front();
+        std::vector<double> sorted(m_recent.begin(), m_recent.end());
+        std::nth_element(sorted.begin(), sorted.begin() + qsizetype(sorted.size() / 5), sorted.end());
+        m_noiseFloor = sorted[sorted.size() / 5];
 
         m_msSinceWake = std::min(m_msSinceWake + ms, 1 << 20);
         const float score = m_wake.process(samples, count);
@@ -142,7 +145,9 @@ void Listener::chunk(const qint16 *samples, int count) {
 
     m_capture.append(reinterpret_cast<const char *>(samples), count * 2);
     m_captureMs += ms;
-    const bool speech = loudness > std::max(m_noiseFloor * 3, 400.0);
+    // Soft speech is often only a few times louder than a quiet room, so the
+    // bar is low; Superwhisper's own detection judges what was said.
+    const bool speech = loudness > std::max(m_noiseFloor * 2.5, 120.0);
     if (speech) {
         m_speechMs += ms;
         m_silenceMs = 0;
@@ -152,6 +157,12 @@ void Listener::chunk(const qint16 *samples, int count) {
 
     const bool heard = m_speechMs >= 240;
     if (!heard && m_captureMs >= m_startTimeoutMs) {
+        // Anything that rose above the room at all is worth transcribing:
+        // a request dropped here is lost, one sent in vain costs a moment.
+        if (m_speechMs > 0) {
+            finishCapture();
+            return;
+        }
         setMode(Wake);
         emit nothingHeard();
     } else if ((heard && m_silenceMs >= EndSilenceMs) || m_captureMs >= MaxCaptureMs) {
