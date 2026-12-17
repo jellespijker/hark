@@ -206,6 +206,8 @@ void Backend::onCaptured(const QByteArray &pcm) {
 
 void Backend::onNothingHeard() {
     m_hearing = false;
+    // Said, so a person who spoke too softly knows to try again.
+    m_conversation.add(Conversation::Note, {}, Conversation::NothingHeard);
     update();
 }
 

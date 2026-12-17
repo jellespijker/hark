@@ -3,6 +3,7 @@
 #include <QObject>
 #include <QPointer>
 #include <QProcess>
+#include <QSet>
 
 // Reads a reply aloud. Abstract, so tests can stand in for it.
 class Speaker : public QObject {
@@ -29,7 +30,9 @@ public:
     void say(const QString &text, const QString &language) override;
     void stop() override;
 
-    // A voice for an Omarchy language code ("en", "pt-BR"), or empty.
+    // The voices for an Omarchy language code ("en", "pt-BR"), best first,
+    // leaving out any that has crashed; the first, or empty.
+    QStringList voicesFor(const QString &language) const;
     QString voiceFor(const QString &language) const;
     // The reply as it should sound: markdown, links and code taken out.
     static QString spoken(const QString &text);
@@ -39,4 +42,7 @@ private:
     QPointer<QProcess> m_piper;
     QPointer<QProcess> m_player;
     QByteArray m_errors;
+    // Voices that aborted this session. Some of Piper's voices lack sounds
+    // their own language uses, and abort on them every time.
+    QSet<QString> m_broken;
 };

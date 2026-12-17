@@ -483,6 +483,29 @@ private slots:
         QCOMPARE(listener.mode(), Listener::Wake);
     }
 
+    void listenerHearsSpeechOverAnOffset() {
+        // A digital microphone that adds 4000 to every sample, as some
+        // laptops' do: the quiet room and the speech both ride on it.
+        auto offset = [](QVector<qint16> samples) {
+            for (qint16 &s : samples)
+                s = qint16(s + 4000);
+            return samples;
+        };
+        Listener listener({"sleep", "60"});
+        QSignalSpy captured(&listener, &Listener::captured);
+        QSignalSpy nothing(&listener, &Listener::nothingHeard);
+        listener.setMode(Listener::Wake);
+        const QVector<qint16> room = offset(tone(2000, 300));
+        listener.process(room.constData(), int(room.size()));
+        listener.setMode(Listener::Capture, 5000);
+        const QVector<qint16> speech = offset(tone(1500, 3000));
+        listener.process(speech.constData(), int(speech.size()));
+        const QVector<qint16> pause = offset(silence(1600));
+        listener.process(pause.constData(), int(pause.size()));
+        QVERIFY(nothing.isEmpty());
+        QCOMPARE(captured.size(), 1);
+    }
+
     void listenerGivesUpWhenNothingIsSaid() {
         Listener listener({"sleep", "60"});
         QSignalSpy nothing(&listener, &Listener::nothingHeard);
@@ -648,6 +671,31 @@ private slots:
         QVERIFY(speaker.voiceFor("nl").endsWith("nl_NL-mls-medium.onnx"));
         QVERIFY(speaker.voiceFor("nl-BE").endsWith("nl_BE-nathalie-medium.onnx"));
         QVERIFY(speaker.voiceFor("da").isEmpty());
+    }
+
+    void speakerMovesPastAVoiceThatCrashes() {
+        QTemporaryDir voices, bin;
+        for (const QString voice : {"nl/nl_NL/alex/medium/nl_NL-alex-medium.onnx", "nl/nl_NL/mls/medium/nl_NL-mls-medium.onnx"}) {
+            QVERIFY(QDir(voices.path()).mkpath(QFileInfo(voice).path()));
+            QVERIFY(write(voices.filePath(voice), "x"));
+        }
+        // Aborts with the alex voice, as Piper does on a sound it lacks, and
+        // notes which voice spoke otherwise.
+        script(bin.filePath("piper-tts"), "case \"$2\" in *alex*) kill -ABRT $$ ;; esac\n"
+                                          "read -r line; echo \"$2\" > '" + bin.filePath("used").toUtf8() + "'\n");
+        script(bin.filePath("pw-play"), "while read -r line; do :; done\n");
+        OnlyPath path(bin.path());
+        PiperSpeaker speaker(voices.path());
+        QVERIFY(speaker.voiceFor("nl").endsWith("nl_NL-alex-medium.onnx"));
+        QSignalSpy finished(&speaker, &Speaker::finished);
+        QSignalSpy failed(&speaker, &Speaker::failed);
+        speaker.say("Je downloads staan open.", "nl");
+        QTRY_COMPARE(finished.size(), 1);
+        QVERIFY(failed.isEmpty());
+        QFile used(bin.filePath("used"));
+        QVERIFY(used.open(QIODevice::ReadOnly));
+        QVERIFY(used.readAll().trimmed().endsWith("nl_NL-mls-medium.onnx"));
+        QVERIFY(speaker.voiceFor("nl").endsWith("nl_NL-mls-medium.onnx"));
     }
 
     void speakerSaysPlainWords() {

@@ -14,15 +14,21 @@ PiperSpeaker::~PiperSpeaker() {
 }
 
 QString PiperSpeaker::voiceFor(const QString &language) const {
+    const QStringList voices = voicesFor(language);
+    return voices.isEmpty() ? QString() : voices.constFirst();
+}
+
+QStringList PiperSpeaker::voicesFor(const QString &language) const {
     // Piper's voices are filed as <language>/<language_REGION>/<name>/<quality>.
     const QString base = language.section('-', 0, 0).toLower();
     const QString region = language.contains('-') ? base + '_' + language.section('-', 1).toUpper() : QString();
     QStringList found;
     QDirIterator it(QDir(m_voices).filePath(base), {"*.onnx"}, QDir::Files, QDirIterator::Subdirectories);
-    while (it.hasNext())
-        found << it.next();
-    if (found.isEmpty())
-        return {};
+    while (it.hasNext()) {
+        const QString voice = it.next();
+        if (!m_broken.contains(voice))
+            found << voice;
+    }
     // A clear medium voice first; lessac is Piper's reference English voice.
     auto rank = [&](const QString &path) {
         int score = 0;
@@ -42,7 +48,7 @@ QString PiperSpeaker::voiceFor(const QString &language) const {
     std::stable_sort(found.begin(), found.end(), [&](const QString &a, const QString &b) {
         return rank(a) != rank(b) ? rank(a) > rank(b) : a < b;
     });
-    return found.constFirst();
+    return found;
 }
 
 QString PiperSpeaker::spoken(const QString &text) {
@@ -62,6 +68,7 @@ void PiperSpeaker::say(const QString &text, const QString &language) {
         emit finished();
         return;
     }
+    // The reply's language, or English when no voice for it works.
     QString voice = voiceFor(language);
     if (voice.isEmpty())
         voice = voiceFor("en");
@@ -103,13 +110,31 @@ void PiperSpeaker::say(const QString &text, const QString &language) {
     });
     // Some voices abort on a sound their phoneme table lacks; say so rather
     // than stay silent.
-    connect(piper, &QProcess::finished, this, [this, fail](int exitCode, QProcess::ExitStatus status) {
+    connect(piper, &QProcess::finished, this, [this, piper, player, fail, voice, text, language](int exitCode, QProcess::ExitStatus status) {
         if (exitCode != 0 || status != QProcess::NormalExit) {
+            // Try the reply again with the next voice, until none is left.
+            m_broken.insert(voice);
+            if (!voiceFor(language).isEmpty() || !voiceFor("en").isEmpty()) {
+                piper->disconnect(this);
+                player->disconnect(this);
+                player->kill();
+                piper->deleteLater();
+                player->deleteLater();
+                m_piper = m_player = nullptr;
+                say(text, language);
+                return;
+            }
             const QString errors = QString::fromUtf8(m_errors).trimmed().section('\n', -1);
             fail(errors.isEmpty() ? QStringLiteral("piper-tts") : errors);
         }
     });
     connect(player, &QProcess::finished, this, [this, piper, player] {
+        // The player ends when Piper's output does, which may be before
+        // Piper's own crash is reported: that is Piper's handler to answer.
+        if (piper->state() != QProcess::NotRunning)
+            piper->waitForFinished(1000);
+        if (piper->exitStatus() != QProcess::NormalExit || piper->exitCode() != 0)
+            return;
         piper->deleteLater();
         player->deleteLater();
         emit finished();

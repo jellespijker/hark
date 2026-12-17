@@ -4,12 +4,21 @@
 
 namespace {
 
-// The loudness of a stretch of audio, as the root mean square of its samples.
+// The loudness of a stretch of audio, as the root mean square of its samples
+// around their mean. Some microphones (laptop digital ones among them) add a
+// constant offset of thousands to every sample, which is no sound at all but
+// would otherwise drown out the difference speech makes.
 double rms(const qint16 *samples, int count) {
+    if (!count)
+        return 0.0;
+    double mean = 0;
+    for (int i = 0; i < count; ++i)
+        mean += samples[i];
+    mean /= count;
     double sum = 0;
     for (int i = 0; i < count; ++i)
-        sum += double(samples[i]) * samples[i];
-    return count ? std::sqrt(sum / count) : 0.0;
+        sum += (samples[i] - mean) * (samples[i] - mean);
+    return std::sqrt(sum / count);
 }
 
 } // namespace
