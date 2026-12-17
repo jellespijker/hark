@@ -38,7 +38,11 @@ Hud::Hud(Backend *backend, const QStringList &shell, QObject *parent)
         } else if (last.kind == Conversation::Step || last.kind == Conversation::Narration) {
             if (last.kind == Conversation::Step)
                 ++m_steps;
-            m_recent << (last.kind == Conversation::Step ? QStringLiteral("›  ") : QString()) + clipped(last.text, 110);
+            // A subagent's steps sit under the call that started it.
+            const QString prefix = last.kind != Conversation::Step   ? QString()
+                                   : last.text.startsWith(QChar(0x21b3)) ? QStringLiteral("    ")
+                                                                         : QStringLiteral("›  ");
+            m_recent << prefix + clipped(last.text, 110);
             while (m_recent.size() > Shown)
                 m_recent.removeFirst();
             update();

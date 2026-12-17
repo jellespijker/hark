@@ -1,4 +1,5 @@
 #include "backend.h"
+#include "language.h"
 
 #include <QDir>
 #include <QFile>
@@ -281,6 +282,17 @@ void Backend::heard(const QString &transcript, const QString &language) {
         newConversation();
         return;
     }
+    if (const QString model = modelAskedFor(said); !model.isEmpty()) {
+        m_conversation.add(Conversation::You, text);
+        setModel(model);
+        // Said back by name, which reads the same in every language.
+        if (m_speak) {
+            m_speaking = true;
+            m_speaker->say(model.left(1).toUpper() + model.mid(1), m_spokenLanguage.isEmpty() ? m_language : m_spokenLanguage);
+        }
+        update();
+        return;
+    }
 
     m_conversation.add(Conversation::You, text);
     m_queue << text;
@@ -288,6 +300,34 @@ void Backend::heard(const QString &transcript, const QString &language) {
         m_conversation.add(Conversation::Note, {}, Conversation::Queued);
     sendNext();
     update();
+}
+
+QString Backend::model() const {
+    return m_agent->model();
+}
+
+bool Backend::setModel(const QString &model) {
+    const QString name = model.trimmed().toLower();
+    if (!Agent::models().contains(name))
+        return false;
+    if (name != m_agent->model()) {
+        m_agent->setModel(name);
+        m_conversation.add(Conversation::Note, name, Conversation::ModelChanged);
+        emit modelChanged();
+    }
+    return true;
+}
+
+QString Backend::modelAskedFor(const QString &request) {
+    // Short on purpose: "use opus to model a bracket" is a request for the
+    // agent, not a switch. English and Dutch, as the other words hark knows.
+    static const QRegularExpression ask(
+        QStringLiteral("^(?:please |alsjeblieft |graag )?"
+                       "(?:use|switch to|change to|change the model to|switch the model to|go to|"
+                       "gebruik|schakel naar|schakel over naar|wissel naar|ga naar|neem)"
+                       " (?:the |het |de )?(?:model )?(haiku|sonnet|opus|fable)(?: model)?(?: please| alsjeblieft)?$"));
+    const QRegularExpressionMatch match = ask.match(request);
+    return match.hasMatch() ? match.captured(1) : QString();
 }
 
 void Backend::sendNext() {
@@ -307,7 +347,10 @@ void Backend::replied(const QString &text) {
     if (m_speak && !text.trimmed().isEmpty()) {
         m_speaking = true;
         m_followUp = question;
-        m_speaker->say(text, m_spokenLanguage.isEmpty() ? m_language : m_spokenLanguage);
+        // The reply's own words decide its voice, so an answer in English to
+        // a Dutch question, or a switch of language mid-conversation, is
+        // spoken right; the request's language when the words don't tell.
+        m_speaker->say(text, guessLanguage(text, m_spokenLanguage.isEmpty() ? m_language : m_spokenLanguage));
     } else if (question) {
         listen(Listener::Capture, FollowUpMs);
     }

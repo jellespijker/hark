@@ -42,5 +42,11 @@
   "new": "Nieuw gesprek",
   "wakeWord": "Activeringswoord: %1",
   "quit": "Hark afsluiten",
-  "start": "Hark starten"
+  "start": "Hark starten",
+  "model": "Model",
+  "model.haiku": "Haiku (snelst)",
+  "model.sonnet": "Sonnet",
+  "model.opus": "Opus",
+  "model.fable": "Fable (krachtigst)",
+  "note.modelChanged": "Werkt nu met %1."
 }

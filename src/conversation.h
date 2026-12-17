@@ -13,7 +13,7 @@ public:
     Q_ENUM(Kind)
     // Notes are kept as codes and shown in the window's language, so they
     // follow a language switch.
-    enum NoteCode { Stopped, NewConversation, NothingHeard, TranscriptionFailed, AgentFailed, SpeechFailed, Queued };
+    enum NoteCode { Stopped, NewConversation, NothingHeard, TranscriptionFailed, AgentFailed, SpeechFailed, Queued, ModelChanged };
     Q_ENUM(NoteCode)
     enum Role { KindRole = Qt::UserRole + 1, TextRole, NoteRole };
 

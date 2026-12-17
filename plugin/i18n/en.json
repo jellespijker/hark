@@ -42,5 +42,11 @@
   "new": "New conversation",
   "wakeWord": "Wake word: %1",
   "quit": "Quit Hark",
-  "start": "Start Hark"
+  "start": "Start Hark",
+  "model": "Model",
+  "model.haiku": "Haiku (quickest)",
+  "model.sonnet": "Sonnet",
+  "model.opus": "Opus",
+  "model.fable": "Fable (most capable)",
+  "note.modelChanged": "Now working with %1."
 }

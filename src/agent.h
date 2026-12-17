@@ -18,6 +18,15 @@ public:
     virtual void cancel() = 0;
     // Starts a new conversation with the next request.
     virtual void reset() = 0;
+    // The model the agent works with, kept across restarts; the next request
+    // uses a change, and the conversation carries on.
+    virtual QString model() const = 0;
+    virtual void setModel(const QString &model) = 0;
+
+    // The models a person can pick, quickest first, and the default: quick
+    // enough to answer by voice, able enough to drive apps.
+    static QStringList models() { return {"haiku", "sonnet", "opus", "fable"}; }
+    static QString defaultModel() { return QStringLiteral("sonnet"); }
 
 signals:
     // Something the agent is doing, such as a command it runs.
@@ -42,11 +51,13 @@ public:
     void send(const QString &request) override;
     void cancel() override;
     void reset() override;
+    QString model() const override;
+    void setModel(const QString &model) override;
 
     // What the agent is told about working for a person by voice.
     static QString instructions();
     // The arguments one request runs Claude Code with.
-    static QStringList arguments(const QString &session);
+    static QStringList arguments(const QString &session, const QString &model = {});
     // A short line for a tool call in Claude Code's stream-json output.
     static QString describe(const QJsonObject &toolUse);
 

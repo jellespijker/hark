@@ -34,15 +34,20 @@ The card has Talk/Stop, Microphone off, Silent replies, New conversation, the wa
 | `hark mute` | Turn the microphone off or on |
 | `hark speak` | Read replies aloud, or not |
 | `hark new` | Start a new conversation |
+| `hark model [haiku\|sonnet\|opus\|fable]` | Print the agent's model, or switch it |
 | `hark wake-word` | Change the wake word |
 | `hark download` | Download the wake word model |
 | `hark retry` | Open the microphone again after it stopped |
 | `hark status` | Print the state as JSON |
 | `hark quit` | Stop Hark |
 
+## The agent
+
+Claude Code works with Sonnet by default: quick enough to answer by voice, able enough to drive apps. Say "use Opus" or "gebruik Haiku", pick one in the widget's card, or run `hark model opus`; the conversation carries on under the new model. A big, self-contained part of a job (research, a long modelling run) goes to a subagent with fresh context, and its steps show indented in the HUD.
+
 ## Languages
 
-The bar widget follows Omarchy's language (English, Danish and Dutch so far). Requests can be in any language your dictation backend understands. Set Superwhisper's language to Automatic to mix languages. Replies are spoken with the Piper voice for the language you spoke, so Dutch replies need a Dutch voice (`piper-voices-nl-nl`).
+The bar widget follows Omarchy's language (English, Danish and Dutch so far). Requests can be in any language your dictation backend understands. Each reply is spoken with a Piper voice for the language it is written in, so you can switch between Dutch and English from one sentence to the next. Dutch replies need a Dutch voice (`piper-voices-nl-nl`); Ronnie is preferred. Piper from 2023 (`piper-tts-bin`) crashes on most Dutch voices; Piper 1.9 (`piper-tts`) speaks them all.
 
 ## Models
 

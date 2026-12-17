@@ -7,6 +7,8 @@
 
 #include <QCoreApplication>
 #include <QGuiApplication>
+#include <QJsonObject>
+#include <QJsonDocument>
 #include <QLocalSocket>
 #include <QProcess>
 #include <QSettings>
@@ -29,7 +31,7 @@ namespace {
 
 const char *Version = "0.2.0";
 
-const QStringList Commands{"talk", "stop", "mute", "speak", "new", "wake-word", "download", "retry", "status", "quit"};
+const QStringList Commands{"talk", "stop", "mute", "speak", "new", "model", "wake-word", "download", "retry", "status", "quit"};
 
 void usage(FILE *out) {
     std::fputs("Usage: hark [command]\n"
@@ -45,6 +47,8 @@ void usage(FILE *out) {
                "  mute        Turn the microphone off or on\n"
                "  speak       Read replies aloud, or not\n"
                "  new         Start a new conversation\n"
+               "  model [M]   Print the agent's model, or switch it: haiku, sonnet (the\n"
+               "              default), opus or fable\n"
                "  wake-word   Change the wake word\n"
                "  download    Download the wake word model\n"
                "  retry       Open the microphone again after it stopped\n"
@@ -61,7 +65,8 @@ int send(const QString &command) {
         std::fputs("Hark isn't running. Start it with `hark`.\n", stderr);
         return 1;
     }
-    socket.write((command == "status" ? QStringLiteral("state") : command).toUtf8() + '\n');
+    const bool asking = command == "status" || command == "model";
+    socket.write((asking ? QStringLiteral("state") : command).toUtf8() + '\n');
     socket.flush();
     while (!socket.canReadLine()) {
         if (!socket.waitForReadyRead(3000)) {
@@ -76,6 +81,8 @@ int send(const QString &command) {
     }
     if (command == "status")
         std::printf("%s\n", reply.constData());
+    if (command == "model")
+        std::printf("%s\n", qPrintable(QJsonDocument::fromJson(reply).object().value("model").toString()));
     return 0;
 }
 
@@ -155,6 +162,10 @@ int main(int argc, char *argv[]) {
     }
     if (first.isEmpty() || first == "run")
         return run(argc, argv);
+    if (first == "model" && argc == 3) {
+        QCoreApplication app(argc, argv);
+        return send("model " + QString::fromLocal8Bit(argv[2]));
+    }
     if (!Commands.contains(first) || argc > 2) {
         usage(stderr);
         return 2;

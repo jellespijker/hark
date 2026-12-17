@@ -105,6 +105,7 @@ BarWidget {
     case "agentFailed": return strings.t("note.agentFailed").arg(detail)
     case "speechFailed": return strings.t("note.speechFailed").arg(detail)
     case "queued": return strings.t("note.queued")
+    case "modelChanged": return strings.t("note.modelChanged").arg(strings.t("model." + detail))
     default: return ""
     }
   }
@@ -246,12 +247,40 @@ BarWidget {
             : String(modelData.text || "")
           color: kind === "step" || kind === "note" || kind === "narration" ? Commons.Color.muted : Commons.Color.popups.text
           font.family: kind === "step" ? "monospace" : Style.font.family
-          font.pixelSize: kind === "step" ? Style.font.small : Style.font.body
+          font.pixelSize: kind === "step" ? Style.font.bodySmall : Style.font.body
           font.italic: kind === "note"
           font.bold: kind === "reply"
           wrapMode: kind === "step" ? Text.NoWrap : Text.Wrap
           elide: kind === "step" ? Text.ElideRight : Text.ElideNone
           maximumLineCount: kind === "step" ? 1 : 6
+        }
+      }
+
+      // The agent's model: quickest first, the current one selected.
+      Flow {
+        width: parent.width
+        spacing: Style.space(6)
+        visible: root.running
+
+        Text {
+          height: modelRepeater.count > 0 ? modelRepeater.itemAt(0).height : implicitHeight
+          verticalAlignment: Text.AlignVCenter
+          textFormat: Text.PlainText
+          text: strings.t("model")
+          color: Commons.Color.muted
+          font.family: Style.font.family
+          font.pixelSize: Style.font.body
+        }
+        Repeater {
+          id: modelRepeater
+          model: ["haiku", "sonnet", "opus", "fable"]
+          Button {
+            required property string modelData
+            text: strings.t("model." + modelData)
+            selected: String(root.hark.model || "") === modelData
+            bordered: true
+            onClicked: root.send("model " + modelData)
+          }
         }
       }
 

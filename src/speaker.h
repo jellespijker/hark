@@ -39,6 +39,8 @@ public:
     QString voiceFor(const QString &language) const;
     // The reply as it should sound: markdown, links and code taken out.
     static QString spoken(const QString &text);
+    // Which Piper is installed: its file, size and time.
+    static QString piperStamp();
 
 private:
     QString m_voices;

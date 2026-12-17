@@ -42,5 +42,11 @@
   "new": "Ny samtale",
   "wakeWord": "Vækkeord: %1",
   "quit": "Afslut Hark",
-  "start": "Start Hark"
+  "start": "Start Hark",
+  "model": "Model",
+  "model.haiku": "Haiku (hurtigst)",
+  "model.sonnet": "Sonnet",
+  "model.opus": "Opus",
+  "model.fable": "Fable (stærkest)",
+  "note.modelChanged": "Arbejder nu med %1."
 }

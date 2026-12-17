@@ -27,6 +27,7 @@ class Backend : public QObject {
     Q_PROPERTY(int queued READ queued NOTIFY stateChanged)
     Q_PROPERTY(QString wakePhrase READ wakePhrase NOTIFY wakeWordChanged)
     Q_PROPERTY(QString lastHeard READ lastHeard NOTIFY lastHeardChanged)
+    Q_PROPERTY(QString model READ model WRITE setModel NOTIFY modelChanged)
     Q_PROPERTY(Conversation *conversation READ conversation CONSTANT)
 
 public:
@@ -57,6 +58,13 @@ public:
     int queued() const { return int(m_queue.size()); }
     QString wakePhrase() const { return wakeWord().phrase; }
     QString lastHeard() const { return m_lastHeard; }
+    QString model() const;
+    // Picks the agent's model ("haiku", "sonnet", "opus", "fable"); false for
+    // one it doesn't know.
+    bool setModel(const QString &model);
+    // The model a spoken request asks to switch to ("use opus", "gebruik
+    // haiku"), or empty when it asks something else.
+    static QString modelAskedFor(const QString &request);
     Conversation *conversation() { return &m_conversation; }
 
     // The language replies are spoken in.
@@ -97,6 +105,7 @@ signals:
     void levelChanged();
     void wakeWordChanged();
     void lastHeardChanged();
+    void modelChanged();
     // The agent starts on a request.
     void requestStarted(const QString &request);
     // To the Listener, across its thread.

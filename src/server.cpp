@@ -1,5 +1,7 @@
 #include "server.h"
 
+#include "agent.h"
+
 #include <QDir>
 #include <QFile>
 #include <QJsonArray>
@@ -108,6 +110,7 @@ QJsonObject Server::state() const {
         {"wakePhrase", m_backend->wakePhrase()},
         {"muted", m_backend->muted()},
         {"speak", m_backend->speak()},
+        {"model", m_backend->model()},
         {"working", m_backend->working()},
         {"queued", m_backend->queued()},
         {"entries", entries},
@@ -135,7 +138,10 @@ QString Server::command(const QString &line) {
         m_backend->setLocked(true);
     else if (line == "unlock")
         m_backend->setLocked(false);
-    else if (line == "state")
+    else if (line.startsWith("model ")) {
+        if (!m_backend->setModel(line.mid(6)))
+            return "error: unknown model: " + line.mid(6).left(40) + " (" + Agent::models().join(", ") + ")";
+    } else if (line == "state")
         return QString::fromUtf8(QJsonDocument(state()).toJson(QJsonDocument::Compact));
     else if (line == "quit")
         emit quitRequested();

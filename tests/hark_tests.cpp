@@ -9,6 +9,7 @@
 #include <QtTest>
 
 #include "backend.h"
+#include "language.h"
 #include "hud.h"
 #include "server.h"
 #include <QJsonArray>
@@ -178,6 +179,9 @@ public:
     void send(const QString &request) override { sent << request; }
     void cancel() override { ++cancels; }
     void reset() override { ++resets; }
+    QString model() const override { return m_model; }
+    void setModel(const QString &model) override { m_model = model; }
+    QString m_model = defaultModel();
     QStringList sent;
     int cancels = 0, resets = 0;
 };
@@ -618,9 +622,93 @@ private slots:
         QCOMPARE(passed.at(passed.indexOf("--resume") + 1), QString("s-1"));
         QVERIFY(passed.contains("Bash(omarchy agent computer:*)"));
         QCOMPARE(passed.at(passed.indexOf("--permission-mode") + 1), QString("auto"));
+        // The quick default model, and subagents allowed.
+        QCOMPARE(passed.at(passed.indexOf("--model") + 1), QString("sonnet"));
+        QVERIFY(passed.contains("Agent"));
+
+        agent.setModel("opus");
+        agent.setModel("gpt"); // not one of Claude's: ignored
+        QCOMPARE(agent.model(), QString("opus"));
+        agent.send("and the mail");
+        QTRY_COMPARE(replied.size(), 3);
+        args.close();
+        QVERIFY(args.open(QIODevice::ReadOnly));
+        const QStringList again = QString::fromUtf8(args.readAll()).split('\n');
+        QCOMPARE(again.at(again.indexOf("--model") + 1), QString("opus"));
+        // The conversation carries on under the new model.
+        QCOMPARE(again.at(again.indexOf("--resume") + 1), QString("s-1"));
 
         agent.reset();
         QVERIFY(!settings.contains("session"));
+    }
+
+    void claudeRepliesOnceASubagentReports() {
+        QTemporaryDir bin;
+        script(bin.filePath("omarchy-default-agent"), "echo claude\n");
+        // A subagent in the background: its steps carry the call that started
+        // it, and the run ends with three results, the last one empty.
+        script(bin.filePath("claude"),
+               "cat >/dev/null\n"
+               "echo '{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"s-2\"}'\n"
+               "echo '{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"Agent\","
+               "\"input\":{\"description\":\"Model the bracket\",\"prompt\":\"...\"}}]}}'\n"
+               "echo '{\"type\":\"assistant\",\"parent_tool_use_id\":\"t1\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"Starting.\"},"
+               "{\"type\":\"tool_use\",\"name\":\"mcp__solidcraft__batch\",\"input\":{\"commands\":[{\"command\":\"solid.box\"}]}}]}}'\n"
+               "echo '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"It is working on it.\"}'\n"
+               "echo '{\"type\":\"assistant\",\"parent_tool_use_id\":\"t1\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"name\":\"SubagentHandback\",\"input\":{}}]}}'\n"
+               "echo '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"The bracket is done.\"}'\n"
+               "echo '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"\"}'\n");
+        OnlyPath path(bin.path());
+        QTemporaryDir dir;
+        QSettings settings(dir.filePath("hark.conf"), QSettings::IniFormat);
+        ClaudeAgent agent(&settings);
+        QSignalSpy steps(&agent, &Agent::step);
+        QSignalSpy narration(&agent, &Agent::narration);
+        QSignalSpy replied(&agent, &Agent::replied);
+        agent.send("model a bracket");
+        QTRY_COMPARE(replied.size(), 1);
+        QCOMPARE(replied.constFirst().at(0).toString(), QString("The bracket is done."));
+        QCOMPARE(steps.size(), 2);
+        QCOMPARE(steps.at(0).at(0).toString(), QString("Subagent: Model the bracket"));
+        QCOMPARE(steps.at(1).at(0).toString(), QString::fromUtf8("\u21b3 Solidcraft: batch solid.box"));
+        // What it said while the subagent worked; not the subagent's own words.
+        QCOMPARE(narration.size(), 1);
+        QCOMPARE(narration.constFirst().at(0).toString(), QString("It is working on it."));
+    }
+
+    void modelSwitchesByVoiceAndCommand() {
+        QCOMPARE(Backend::modelAskedFor("use opus"), QString("opus"));
+        QCOMPARE(Backend::modelAskedFor("switch to the haiku model"), QString("haiku"));
+        QCOMPARE(Backend::modelAskedFor("gebruik sonnet"), QString("sonnet"));
+        QCOMPARE(Backend::modelAskedFor("schakel over naar opus"), QString("opus"));
+        QCOMPARE(Backend::modelAskedFor("use opus to model a bracket"), QString());
+        QCOMPARE(Backend::modelAskedFor("open firefox"), QString());
+
+        Harness h;
+        QCOMPARE(h.backend.model(), QString("sonnet"));
+        h.say("Hey Jarvis, use Opus.");
+        QCOMPARE(h.agent.model(), QString("opus"));
+        QVERIFY(h.agent.sent.isEmpty()); // for hark, not the agent
+        QCOMPARE(h.speaker.said.constLast(), QString("Opus"));
+        QCOMPARE(h.backend.conversation()->entries().constLast().note, int(Conversation::ModelChanged));
+
+        Server server(&h.backend);
+        QCOMPARE(server.command("model haiku"), QString("ok"));
+        QCOMPARE(h.agent.model(), QString("haiku"));
+        QVERIFY(server.command("model gpt").startsWith("error: unknown model"));
+        QCOMPARE(server.state().value("model").toString(), QString("haiku"));
+    }
+
+    void repliesAreSpokenInTheirOwnLanguage() {
+        QCOMPARE(guessLanguage("Ik heb de map met je downloads geopend.", "en"), QString("nl"));
+        QCOMPARE(guessLanguage("I opened the folder with your downloads.", "nl"), QString("en"));
+        QCOMPARE(guessLanguage("Jeg har åbnet mappen med dine downloads.", "en"), QString("da"));
+        QCOMPARE(guessLanguage("OK.", "nl"), QString("nl"));
+
+        Harness h;
+        h.say("hey jarvis, antwoord voortaan in het Engels", "nl");
+        emit h.agent.replied("Sure, I will answer in English now.");
+        QCOMPARE(h.speaker.languages.constLast(), QString("en"));
     }
 
     void claudeDescribesStepsReadably() {

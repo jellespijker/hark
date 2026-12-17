@@ -29,6 +29,11 @@ QString ClaudeAgent::instructions() {
         "`omarchy agent computer` command that takes it, so what you do happens in front of them, in their "
         "own apps. To find something out on the web for them, without showing it, the omarchy-browser "
         "skill works out of sight. For a setting of the desktop itself, use the omarchy skill.\n\n"
+        "A big part of a job that stands on its own (finding something out, a long run of modelling or "
+        "editing, reading through many files) goes to a subagent with the Agent tool, so it starts with "
+        "fresh context and this conversation stays small and quick. Brief it fully, including to pass "
+        "--foreground to `omarchy agent computer`, and wait for its result before you reply. Quick "
+        "steps you do yourself.\n\n"
         "Before anything that cannot be taken back (deleting, sending a message or an email, buying, "
         "submitting a form, closing work that isn't saved), say what you are about to do and ask first.\n\n"
         "Your final reply is read aloud. Make it one or two short spoken sentences, in the language they "
@@ -37,7 +42,17 @@ QString ClaudeAgent::instructions() {
         "answer by voice.");
 }
 
-QStringList ClaudeAgent::arguments(const QString &session) {
+QString ClaudeAgent::model() const {
+    const QString model = m_settings->value("model").toString();
+    return models().contains(model) ? model : defaultModel();
+}
+
+void ClaudeAgent::setModel(const QString &model) {
+    if (models().contains(model))
+        m_settings->setValue("model", model);
+}
+
+QStringList ClaudeAgent::arguments(const QString &session, const QString &model) {
     QStringList args{"-p",
                      "--output-format", "stream-json",
                      "--verbose",
@@ -48,7 +63,10 @@ QStringList ClaudeAgent::arguments(const QString &session) {
                      "--allowedTools",
                      "Bash(omarchy agent computer:*)",
                      "Bash(omarchy agent browser:*)",
-                     "Skill"};
+                     "Skill",
+                     "Agent"};
+    if (!model.isEmpty())
+        args << "--model" << model;
     if (!session.isEmpty())
         args << "--resume" << session;
     return args;
@@ -71,6 +89,8 @@ QString ClaudeAgent::describe(const QJsonObject &toolUse) {
     }
     if (name == "Skill")
         return name + ": " + input.value("skill").toString();
+    if (name == "Agent" || name == "Task")
+        return QStringLiteral("Subagent: ") + clip(input.value("description").toString(), 100);
     if (name == "Read" || name == "Write" || name == "Edit")
         return name + ": " + input.value("file_path").toString().section('/', -1);
 
@@ -146,7 +166,7 @@ void ClaudeAgent::start(const QString &request) {
     // Omarchy's dispatcher runs Claude Code as the subscription account picked
     // in the agents panel; without it, the claude on PATH.
     QString program = QStandardPaths::findExecutable("omarchy-agent-account-exec");
-    QStringList args = arguments(m_settings->value("session").toString());
+    QStringList args = arguments(m_settings->value("session").toString(), model());
     if (!program.isEmpty()) {
         args.prepend("claude");
     } else {
@@ -208,22 +228,38 @@ void ClaudeAgent::line(const QByteArray &json) {
         m_settings->setValue("session", event.value("session_id").toString());
 
     if (type == "assistant") {
+        // A subagent's steps come in the same stream, marked with the call
+        // that started it; its own words go back to the agent, not to us.
+        const bool subagent = !event.value("parent_tool_use_id").toString().isEmpty();
         for (const QJsonValue &block : event.value("message").toObject().value("content").toArray()) {
             const QJsonObject item = block.toObject();
-            if (item.value("type") == "text") {
+            if (item.value("type") == "text" && !subagent) {
                 m_pendingText = item.value("text").toString().simplified();
             } else if (item.value("type") == "tool_use") {
+                if (item.value("name").toString() == "SubagentHandback")
+                    continue;
                 if (!m_pendingText.isEmpty())
                     emit narration(std::exchange(m_pendingText, QString()));
-                emit step(describe(item));
+                emit step(subagent ? QStringLiteral("\u21b3 ") + describe(item) : describe(item));
             }
         }
     } else if (type == "result") {
+        // With a subagent in the background a run has several results: "it
+        // is working on it", the answer once it reports, and an empty one as
+        // it closes. The last with words is the reply; the ones before it
+        // were said along the way.
+        const bool error = event.value("is_error").toBool() || event.value("subtype").toString() != "success";
+        QString text = event.value("result").toString().trimmed();
+        if (error && text.isEmpty())
+            text = event.value("subtype").toString();
+        if (text.isEmpty() && m_resultSeen)
+            return;
+        if (m_resultSeen && !m_resultError && !m_result.isEmpty())
+            emit narration(m_result.simplified());
         m_resultSeen = true;
-        m_resultError = event.value("is_error").toBool() || event.value("subtype").toString() != "success";
-        m_result = event.value("result").toString().trimmed();
-        if (m_resultError && m_result.isEmpty())
-            m_result = event.value("subtype").toString();
+        m_resultError = error;
+        m_result = text;
+        m_pendingText.clear();
     }
 }
 

@@ -6,13 +6,31 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
+#include <QDateTime>
+#include <QStandardPaths>
+#include <QFileInfo>
 
 PiperSpeaker::PiperSpeaker(const QString &voices, QSettings *settings, QObject *parent)
     : Speaker(parent), m_voices(voices), m_settings(settings) {
     if (m_settings) {
+        // Voices are broken for one Piper: a newer one may speak them, so the
+        // list starts over when Piper changes.
+        if (m_settings->value("brokenVoicesPiper").toString() != piperStamp()) {
+            m_settings->remove("brokenVoices");
+            m_settings->setValue("brokenVoicesPiper", piperStamp());
+        }
         const QStringList broken = m_settings->value("brokenVoices").toStringList();
         m_broken = QSet<QString>(broken.begin(), broken.end());
     }
+}
+
+QString PiperSpeaker::piperStamp() {
+    const QFileInfo piper(QStandardPaths::findExecutable("piper-tts"));
+    if (!piper.exists())
+        return {};
+    const QFileInfo target(piper.canonicalFilePath());
+    return target.filePath() + ' ' + QString::number(target.size()) + ' ' +
+           QString::number(target.lastModified().toSecsSinceEpoch());
 }
 
 PiperSpeaker::~PiperSpeaker() {
@@ -45,7 +63,8 @@ QStringList PiperSpeaker::voicesFor(const QString &language) const {
         // The language's home country first: nl_NL before nl_BE.
         if (path.contains("/" + base + "_" + base.toUpper() + "/"))
             score += 3;
-        if (path.contains("/lessac/"))
+        // Piper's reference English voice, and the clearest Dutch one.
+        if (path.contains("/lessac/") || path.contains("/ronnie/"))
             score += 2;
         if (path.contains("/en_US/"))
             score += 1;
