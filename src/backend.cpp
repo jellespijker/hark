@@ -6,6 +6,8 @@
 #include <QQmlEngine>
 #include <QRegularExpression>
 
+#include <utility>
+
 #include "listener.h"
 
 namespace {
@@ -187,6 +189,7 @@ void Backend::onWoke() {
         m_speaking = false;
     }
     m_followUp = false;
+    m_fromWake = true;
     // The Listener is already capturing; only the window needs telling.
     m_hearing = true;
     update();
@@ -247,6 +250,12 @@ void Backend::heard(const QString &transcript, const QString &language) {
     // desktop.
     m_spokenLanguage = language == "auto" ? QString() : language;
     const QString text = request(transcript);
+    const bool fromWake = std::exchange(m_fromWake, false);
+    // Only the wake word, then a pause to think: listen for the rest.
+    if (text.isEmpty() && fromWake) {
+        listen(Listener::Capture, TalkMs);
+        return;
+    }
     if (text.isEmpty()) {
         m_conversation.add(Conversation::Note, {}, Conversation::NothingHeard);
         update();
@@ -307,6 +316,7 @@ void Backend::replied(const QString &text) {
 }
 
 void Backend::talk() {
+    m_fromWake = false;
     if (m_speaking) {
         m_speaker->stop();
         m_speaking = false;

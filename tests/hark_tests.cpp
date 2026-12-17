@@ -402,9 +402,22 @@ private slots:
         QCOMPARE(h.backend.conversation()->entries().constFirst().note, int(Conversation::NewConversation));
     }
 
-    void nothingHeardIsSaid() {
+    void onlyTheWakeWordListensForTheRest() {
         Harness h;
         h.say("Hey Jarvis.");
+        // A pause to think: hark listens again rather than give up.
+        QCOMPARE(h.lastMode(), int(Listener::Capture));
+        QCOMPARE(h.backend.state(), Backend::Hearing);
+        h.backend.onCaptured(QByteArray(3200, '\0'));
+        emit h.transcriber.transcribed("open Firefox", "en");
+        QCOMPARE(h.agent.sent, QStringList{"open Firefox"});
+    }
+
+    void nothingHeardIsSaid() {
+        Harness h;
+        h.backend.talk();
+        h.backend.onCaptured(QByteArray(3200, '\0'));
+        emit h.transcriber.transcribed("Hey Jarvis.", "en");
         QVERIFY(h.agent.sent.isEmpty());
         QCOMPARE(h.backend.conversation()->entries().constLast().note, int(Conversation::NothingHeard));
         QCOMPARE(h.backend.state(), Backend::Waiting);
@@ -463,6 +476,27 @@ private slots:
         QTRY_COMPARE(h.backend.problem(), Backend::DownloadFailed);
         qunsetenv("HARK_MODEL_URL");
         QVERIFY(QDir(h.dir.filePath("models")).entryList(QDir::Files).isEmpty());
+    }
+
+    void listenerKeepsAWordSaidRightAfterTheWakeWord() {
+        // "Hey Jarvis, stop." in one breath: the stop is over before the
+        // wake word is confirmed, and must still be in the capture.
+        Listener listener({"sleep", "60"});
+        QSignalSpy woke(&listener, &Listener::woke);
+        QSignalSpy captured(&listener, &Listener::captured);
+        QSignalSpy nothing(&listener, &Listener::nothingHeard);
+        listener.loadWakeWord(testModels(), testModels() + "/hey_jarvis_v0.1.onnx");
+        listener.setMode(Listener::Wake);
+        const QVector<qint16> room = tone(2000, 40);
+        listener.process(room.constData(), int(room.size()));
+        const QVector<qint16> clip = readWav("hey-jarvis-stop.wav");
+        listener.process(clip.constData(), int(clip.size()));
+        listener.process(room.constData(), int(room.size()));
+        QCOMPARE(woke.size(), 1);
+        QVERIFY(nothing.isEmpty());
+        QCOMPARE(captured.size(), 1);
+        // The second before the confirmation is in it.
+        QVERIFY(captured.constFirst().at(0).toByteArray().size() >= Listener::PrerollSteps * WakeWord::ChunkSamples * 2);
     }
 
     void listenerCapturesUntilThePause() {

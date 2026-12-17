@@ -130,6 +130,8 @@ private:
     bool m_working = false;
     bool m_speaking = false;
     bool m_followUp = false;
+    // The capture began with the wake word, and hasn't been listened past yet.
+    bool m_fromWake = false;
     bool m_speak = true;
     double m_level = 0;
     QStringList m_queue;

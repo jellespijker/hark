@@ -128,6 +128,10 @@ void Listener::chunk(const qint16 *samples, int count) {
         std::nth_element(sorted.begin(), sorted.begin() + qsizetype(sorted.size() / 5), sorted.end());
         m_noiseFloor = sorted[sorted.size() / 5];
 
+        m_preroll.emplace_back(QByteArray(reinterpret_cast<const char *>(samples), count * 2), loudness);
+        while (m_preroll.size() > size_t(PrerollSteps))
+            m_preroll.pop_front();
+
         m_msSinceWake = std::min(m_msSinceWake + ms, 1 << 20);
         const float score = m_wake.process(samples, count);
         if (score > WakeThreshold && m_msSinceWake > 1500) {
@@ -135,7 +139,15 @@ void Listener::chunk(const qint16 *samples, int count) {
             m_wake.reset();
             // Capture starts here, not when the window answers, so a person
             // who says the request in the same breath loses none of it.
+            const auto preroll = std::move(m_preroll);
+            m_preroll.clear();
             setMode(Capture);
+            const size_t after = preroll.size() > size_t(AfterPhraseSteps) ? preroll.size() - AfterPhraseSteps : 0;
+            for (size_t i = 0; i < preroll.size(); ++i) {
+                m_capture.append(preroll[i].first);
+                if (i >= after)
+                    judge(preroll[i].second, ms);
+            }
             emit woke();
         }
         return;
@@ -145,15 +157,7 @@ void Listener::chunk(const qint16 *samples, int count) {
 
     m_capture.append(reinterpret_cast<const char *>(samples), count * 2);
     m_captureMs += ms;
-    // Soft speech is often only a few times louder than a quiet room, so the
-    // bar is low; Superwhisper's own detection judges what was said.
-    const bool speech = loudness > std::max(m_noiseFloor * 2.5, 120.0);
-    if (speech) {
-        m_speechMs += ms;
-        m_silenceMs = 0;
-    } else {
-        m_silenceMs += ms;
-    }
+    judge(loudness, ms);
 
     const bool heard = m_speechMs >= 240;
     if (!heard && m_captureMs >= m_startTimeoutMs) {
@@ -167,6 +171,17 @@ void Listener::chunk(const qint16 *samples, int count) {
         emit nothingHeard();
     } else if ((heard && m_silenceMs >= EndSilenceMs) || m_captureMs >= MaxCaptureMs) {
         finishCapture();
+    }
+}
+
+void Listener::judge(double loudness, int ms) {
+    // Soft speech is often only a few times louder than a quiet room, so the
+    // bar is low; Superwhisper's own detection judges what was said.
+    if (loudness > std::max(m_noiseFloor * 2.5, 120.0)) {
+        m_speechMs += ms;
+        m_silenceMs = 0;
+    } else {
+        m_silenceMs += ms;
     }
 }
 

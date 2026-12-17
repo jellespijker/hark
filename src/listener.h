@@ -25,6 +25,12 @@ public:
     static constexpr int EndSilenceMs = 1400;
     static constexpr int MaxCaptureMs = 30000;
     static constexpr float WakeThreshold = 0.5f;
+    // The wake word is confirmed about 0.6 s after the phrase ends. A capture
+    // starts with the audio of the second before, so "Hey Jarvis, stop" in
+    // one breath keeps its "stop"; and the steps of that last stretch count
+    // towards hearing speech.
+    static constexpr int PrerollSteps = 13;
+    static constexpr int AfterPhraseSteps = 6;
 
     // Tests pass a recorder of their own; the default is PipeWire's.
     explicit Listener(const QStringList &recorder = {}, QObject *parent = nullptr);
@@ -53,6 +59,7 @@ private:
     void stopRecorder();
     void chunk(const qint16 *samples, int count);
     void finishCapture();
+    void judge(double loudness, int ms);
 
     QStringList m_recorderCommand;
     QProcess *m_recorder = nullptr;
@@ -70,6 +77,8 @@ private:
     // Before anything is learned, a quiet room's level.
     double m_noiseFloor = 60;
     std::deque<double> m_recent;
+    // The last second of audio while waiting, with each step's loudness.
+    std::deque<std::pair<QByteArray, double>> m_preroll;
     int m_captureMs = 0;
     int m_startTimeoutMs = 5000;
     int m_speechMs = 0;
