@@ -593,6 +593,7 @@ private slots:
         QSettings settings(dir.filePath("hark.conf"), QSettings::IniFormat);
         ClaudeAgent agent(&settings);
         QSignalSpy steps(&agent, &Agent::step);
+        QSignalSpy narration(&agent, &Agent::narration);
         QSignalSpy replied(&agent, &Agent::replied);
 
         agent.send("open Firefox");
@@ -600,6 +601,9 @@ private slots:
         QCOMPARE(replied.constFirst().at(0).toString(), QString("Firefox is open."));
         QCOMPARE(steps.size(), 1);
         QCOMPARE(steps.constFirst().at(0).toString(), QString("omarchy agent computer launch --foreground firefox"));
+        // Words before a step are narration; the reply comes only as the reply.
+        QCOMPARE(narration.size(), 1);
+        QCOMPARE(narration.constFirst().at(0).toString(), QString("Opening it."));
         QCOMPARE(settings.value("session").toString(), QString("s-1"));
         QFile request(bin.filePath("request"));
         QVERIFY(request.open(QIODevice::ReadOnly));
@@ -617,6 +621,23 @@ private slots:
 
         agent.reset();
         QVERIFY(!settings.contains("session"));
+    }
+
+    void claudeDescribesStepsReadably() {
+        auto tool = [](const char *json) { return ClaudeAgent::describe(QJsonDocument::fromJson(json).object()); };
+        QCOMPARE(tool(R"({"name":"Bash","input":{"command":"hyprctl clients -j | jq .","description":"List open windows"}})"),
+                 QString("List open windows"));
+        QCOMPARE(tool(R"({"name":"Bash","input":{"command":"omarchy agent computer scroll 2 --foreground"}})"),
+                 QString("omarchy agent computer scroll 2 --foreground"));
+        QCOMPARE(tool(R"({"name":"mcp__solidcraft__batch","input":{"commands":[
+                     {"command":"parameters.add"},{"command":"parameters.add"},{"command":"solid.box"},{"command":"parameters.add"}]}})"),
+                 QString("Solidcraft: batch parameters.add ×3, solid.box"));
+        QCOMPARE(tool(R"({"name":"mcp__solidcraft__find_commands","input":{"query":"fix lock constraint"}})"),
+                 QString("Solidcraft: find_commands fix lock constraint"));
+        QCOMPARE(tool(R"({"name":"mcp__solidcraft__inspect_design","input":{"measure":false}})"),
+                 QString("Solidcraft: inspect_design"));
+        QCOMPARE(tool(R"({"name":"Read","input":{"file_path":"/tmp/cliamp.jpg"}})"), QString("Read: cliamp.jpg"));
+        QCOMPARE(tool(R"({"name":"Skill","input":{"skill":"omarchy-computer"}})"), QString("Skill: omarchy-computer"));
     }
 
     void claudeReportsAnotherDefaultAgentAndErrors() {
@@ -1000,10 +1021,25 @@ private slots:
         QVERIFY(calls().constLast().startsWith("-q voice update "));
         h.backend.onCaptured(QByteArray(3200, '\0'));
         QCOMPARE(hud.payload().value("phase").toString(), QString("thinking"));
-        emit h.transcriber.transcribed("open Firefox", "en");
-        // Out of the way while the agent works on the screen.
-        QVERIFY(hud.payload().isEmpty());
-        QTRY_VERIFY(calls().constLast() == "-q voice close");
+        emit h.transcriber.transcribed("model a bracket", "en");
+        // While the agent works: the request, the step count, and the latest
+        // steps, in the HUD's box at the bottom.
+        QCOMPARE(hud.payload().value("phase").toString(), QString("thinking"));
+        QVERIFY(hud.payload().value("text_reply").toBool());
+        emit h.agent.narration("I'll start with the base plate.");
+        for (int i = 1; i <= 6; ++i)
+            emit h.agent.step(QString("Solidcraft: batch solid.box ×%1").arg(i));
+        const QStringList box = hud.payload().value("assistant_text").toString().split('\n');
+        QCOMPARE(box.value(0), QString("model a bracket"));
+        QCOMPARE(box.value(1), QString("6 steps"));
+        // The latest five, oldest first; the narration has scrolled away.
+        QCOMPARE(box.size(), 2 + 5);
+        QCOMPARE(box.constLast(), QString("›  Solidcraft: batch solid.box ×6"));
+        QTRY_VERIFY(calls().constLast().contains("6 steps"));
+        h.backend.stop();
+        h.say("open Firefox");
+        // A new request starts the count over.
+        QCOMPARE(hud.payload().value("assistant_text").toString(), QString("open Firefox"));
         emit h.agent.replied("Firefox is open.");
         QCOMPARE(hud.payload().value("phase").toString(), QString("speaking"));
         QCOMPARE(hud.payload().value("assistant_text").toString(), QString("Firefox is open."));

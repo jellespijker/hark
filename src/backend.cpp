@@ -51,6 +51,8 @@ Backend::Backend(QSettings *settings, Transcriber *transcriber, Agent *agent, Sp
         update();
     });
     connect(m_agent, &Agent::step, this, [this](const QString &text) { m_conversation.add(Conversation::Step, text); });
+    connect(m_agent, &Agent::narration, this,
+            [this](const QString &text) { m_conversation.add(Conversation::Narration, text); });
     connect(m_agent, &Agent::replied, this, &Backend::replied);
     connect(m_agent, &Agent::failed, this, [this](int failure, const QString &detail) {
         m_working = false;
@@ -292,7 +294,9 @@ void Backend::sendNext() {
     if (m_working || m_queue.isEmpty())
         return;
     m_working = true;
-    m_agent->send(m_queue.takeFirst());
+    const QString next = m_queue.takeFirst();
+    emit requestStarted(next);
+    m_agent->send(next);
     update();
 }
 

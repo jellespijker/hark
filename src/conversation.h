@@ -9,7 +9,7 @@ class Conversation : public QAbstractListModel {
     Q_PROPERTY(int count READ count NOTIFY countChanged)
 
 public:
-    enum Kind { You, Step, Reply, Note };
+    enum Kind { You, Step, Narration, Reply, Note };
     Q_ENUM(Kind)
     // Notes are kept as codes and shown in the window's language, so they
     // follow a language switch.

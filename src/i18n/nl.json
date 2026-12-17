@@ -1,4 +1,8 @@
 {
+  "%n steps": {
+    "one": "%n stap",
+    "other": "%n stappen"
+  },
   "cancel": "annuleren",
   "never mind": "laat maar",
   "new conversation": "nieuw gesprek",

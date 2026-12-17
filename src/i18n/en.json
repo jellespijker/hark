@@ -1,4 +1,8 @@
 {
+  "%n steps": {
+    "one": "%n step",
+    "other": "%n steps"
+  },
   "cancel": "cancel",
   "never mind": "never mind",
   "new conversation": "new conversation",

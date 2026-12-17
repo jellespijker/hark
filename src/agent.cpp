@@ -7,6 +7,8 @@
 #include <QStandardPaths>
 #include <QTimer>
 
+#include <utility>
+
 ClaudeAgent::ClaudeAgent(QSettings *settings, QObject *parent) : Agent(parent), m_settings(settings) {}
 
 ClaudeAgent::~ClaudeAgent() {
@@ -55,19 +57,60 @@ QStringList ClaudeAgent::arguments(const QString &session) {
 QString ClaudeAgent::describe(const QJsonObject &toolUse) {
     const QString name = toolUse.value("name").toString();
     const QJsonObject input = toolUse.value("input").toObject();
+    auto clip = [](QString text, int length) {
+        text = text.simplified();
+        return text.size() > length ? text.left(length - 1) + QChar(0x2026) : text;
+    };
     if (name == "Bash") {
-        QString command = input.value("command").toString().section('\n', 0, 0).trimmed();
-        if (command.size() > 160)
-            command = command.left(159) + QChar(0x2026);
-        return command;
+        // Claude Code says what each command is for; that reads better than
+        // the command.
+        const QString description = input.value("description").toString().trimmed();
+        if (!description.isEmpty())
+            return clip(description, 120);
+        return clip(input.value("command").toString().section('\n', 0, 0), 120);
     }
     if (name == "Skill")
         return name + ": " + input.value("skill").toString();
-    for (const char *key : {"file_path", "url", "query", "pattern", "description"}) {
-        if (input.contains(key))
-            return name + ": " + input.value(key).toString().left(120);
+    if (name == "Read" || name == "Write" || name == "Edit")
+        return name + ": " + input.value("file_path").toString().section('/', -1);
+
+    // An MCP tool, mcp__<server>__<tool>: "Solidcraft: batch".
+    QString label = name;
+    if (name.startsWith("mcp__")) {
+        const QStringList parts = name.mid(5).split("__");
+        QString server = parts.value(0).section('_', -1);
+        if (!server.isEmpty())
+            server[0] = server[0].toUpper();
+        label = server + ": " + parts.mid(1).join("__");
     }
-    return name;
+    // A batch of commands is summed up by them: "parameters.add ×4, solid.box".
+    for (const char *list : {"commands", "steps"}) {
+        const QJsonArray items = input.value(list).toArray();
+        if (items.isEmpty())
+            continue;
+        QStringList order;
+        QHash<QString, int> counts;
+        for (const QJsonValue &item : items) {
+            const QJsonObject object = item.toObject();
+            const QString command = object.value("command").toString(object.value("id").toString(object.value("tool").toString()));
+            if (command.isEmpty())
+                continue;
+            if (!counts.contains(command))
+                order << command;
+            ++counts[command];
+        }
+        QStringList summary;
+        for (const QString &command : order)
+            summary << (counts[command] > 1 ? command + QStringLiteral(" ×") + QString::number(counts[command]) : command);
+        if (!summary.isEmpty())
+            return clip(label + " " + summary.join(", "), 120);
+    }
+    for (const char *key : {"description", "query", "skill", "id", "name", "url", "pattern", "file_path"}) {
+        const QString value = input.value(key).toString();
+        if (!value.isEmpty())
+            return clip(label + " " + value, 120);
+    }
+    return label;
 }
 
 void ClaudeAgent::send(const QString &request) {
@@ -97,6 +140,7 @@ void ClaudeAgent::start(const QString &request) {
     m_buffer.clear();
     m_errors.clear();
     m_result.clear();
+    m_pendingText.clear();
     m_resultSeen = m_resultError = false;
 
     // Omarchy's dispatcher runs Claude Code as the subscription account picked
@@ -166,8 +210,13 @@ void ClaudeAgent::line(const QByteArray &json) {
     if (type == "assistant") {
         for (const QJsonValue &block : event.value("message").toObject().value("content").toArray()) {
             const QJsonObject item = block.toObject();
-            if (item.value("type") == "tool_use")
+            if (item.value("type") == "text") {
+                m_pendingText = item.value("text").toString().simplified();
+            } else if (item.value("type") == "tool_use") {
+                if (!m_pendingText.isEmpty())
+                    emit narration(std::exchange(m_pendingText, QString()));
                 emit step(describe(item));
+            }
         }
     } else if (type == "result") {
         m_resultSeen = true;

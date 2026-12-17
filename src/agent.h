@@ -22,6 +22,8 @@ public:
 signals:
     // Something the agent is doing, such as a command it runs.
     void step(const QString &text);
+    // What the agent says between steps ("Now the fillets"), not its reply.
+    void narration(const QString &text);
     void replied(const QString &text);
     // Unsupported carries the default agent's name, Missing the program, and
     // Failed what went wrong.
@@ -57,6 +59,9 @@ private:
     QByteArray m_buffer;
     QByteArray m_errors;
     QString m_result;
+    // The agent's latest words: narration once a step follows them, and
+    // otherwise its reply, which arrives again as the result.
+    QString m_pendingText;
     bool m_resultSeen = false;
     bool m_resultError = false;
 };

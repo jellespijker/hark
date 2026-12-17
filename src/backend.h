@@ -97,6 +97,8 @@ signals:
     void levelChanged();
     void wakeWordChanged();
     void lastHeardChanged();
+    // The agent starts on a request.
+    void requestStarted(const QString &request);
     // To the Listener, across its thread.
     void listenerModeRequested(int mode, int startTimeoutMs);
     void wakeWordRequested(const QString &folder, const QString &model);

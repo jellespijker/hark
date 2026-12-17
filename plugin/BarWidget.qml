@@ -244,7 +244,7 @@ BarWidget {
             : kind === "step" ? "›  " + String(modelData.text || "")
             : kind === "note" ? root.noteText(String(modelData.note || ""), String(modelData.text || ""))
             : String(modelData.text || "")
-          color: kind === "step" || kind === "note" ? Commons.Color.muted : Commons.Color.popups.text
+          color: kind === "step" || kind === "note" || kind === "narration" ? Commons.Color.muted : Commons.Color.popups.text
           font.family: kind === "step" ? "monospace" : Style.font.family
           font.pixelSize: kind === "step" ? Style.font.small : Style.font.body
           font.italic: kind === "note"

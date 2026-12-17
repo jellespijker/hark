@@ -6,14 +6,43 @@
 
 #include "backend.h"
 
+namespace {
+
+// Lines the HUD's box shows: the latest few, each on one line.
+constexpr int Shown = 5;
+
+QString clipped(const QString &text, int length) {
+    const QString line = text.simplified();
+    return line.size() > length ? line.left(length - 1) + QChar(0x2026) : line;
+}
+
+} // namespace
+
 Hud::Hud(Backend *backend, const QStringList &shell, QObject *parent)
     : QObject(parent), m_backend(backend),
       m_shell(shell.isEmpty() ? QStringList{"omarchy-shell", "-q", "voice"} : shell) {
     connect(backend, &Backend::stateChanged, this, &Hud::update);
+    connect(backend, &Backend::requestStarted, this, [this](const QString &request) {
+        m_request = request;
+        m_recent.clear();
+        m_steps = 0;
+        update();
+    });
     connect(backend->conversation(), &Conversation::countChanged, this, [this] {
         const auto &entries = m_backend->conversation()->entries();
-        if (!entries.isEmpty() && entries.constLast().kind == Conversation::Reply)
-            m_reply = entries.constLast().text;
+        if (entries.isEmpty())
+            return;
+        const auto &last = entries.constLast();
+        if (last.kind == Conversation::Reply) {
+            m_reply = last.text;
+        } else if (last.kind == Conversation::Step || last.kind == Conversation::Narration) {
+            if (last.kind == Conversation::Step)
+                ++m_steps;
+            m_recent << (last.kind == Conversation::Step ? QStringLiteral("›  ") : QString()) + clipped(last.text, 110);
+            while (m_recent.size() > Shown)
+                m_recent.removeFirst();
+            update();
+        }
     });
 }
 
@@ -27,6 +56,22 @@ QJsonObject Hud::payload() const {
     case Backend::Transcribing:
         phase = "thinking";
         break;
+    case Backend::Working: {
+        // The request, how far along, and the latest steps, in the HUD's box.
+        QStringList lines{clipped(m_request, 110)};
+        if (m_steps > 0)
+            lines << tr("%n steps", "", m_steps);
+        lines << m_recent;
+        return {
+            {"active", true},
+            {"phase", "thinking"},
+            {"user_text", m_request},
+            {"assistant_text", lines.join('\n')},
+            {"text_reply", true},
+            {"bg_tasks", m_backend->queued()},
+            {"right_to_left", QGuiApplication::layoutDirection() == Qt::RightToLeft},
+        };
+    }
     case Backend::Speaking:
         phase = "speaking";
         user = m_backend->lastHeard();
