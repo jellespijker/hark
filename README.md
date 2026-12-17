@@ -2,8 +2,6 @@
 
 Control the desktop by voice. Say the wake word, say what you want ("open my downloads", "scroll down", "reply to the last email"), and Omarchy's default agent does it on your screen and says what it did.
 
-![Hark waiting for the wake word](share/screenshot.png)
-
 Hark is for anyone who finds a mouse and keyboard hard to use. It builds on what Omarchy already has:
 
 - **Wake word**: [openWakeWord](https://github.com/dscripka/openWakeWord) models run locally with onnxruntime, on a thread of their own. Nothing leaves the machine until you have said the wake word.
@@ -13,24 +11,38 @@ Hark is for anyone who finds a mouse and keyboard hard to use. It builds on what
 
 Say "stop" (or "laat maar") to stop, and "new conversation" (or "nieuw gesprek") to start over. Saying the wake word while Hark speaks interrupts it.
 
-## Shortcuts
+## In the bar
 
-| Key | Action |
+Hark runs in the background with no window. Its bar widget shows what it is doing (a microphone while it waits, highlighted while it hears you, a robot while the agent works, a speaker while it answers), and Omarchy's Voice HUD shows it while you talk.
+
+| On the widget | Action |
 | --- | --- |
-| Space | Talk without the wake word |
-| Esc | Stop listening, working, or speaking |
-| M | Turn the microphone off or on |
-| S | Read replies aloud, or not |
-| N | Start a new conversation |
-| W | Change the wake word (Hey Jarvis, Hey Mycroft, Alexa) |
-| D | Download the wake word model, when it is missing |
-| R | Try the microphone again, after it stopped |
-| ? | Show or hide the shortcuts |
-| Q | Quit (asks first while the agent works) |
+| Left click | Open the card: what was said and done, and the controls |
+| Right click | Talk without the wake word, or stop while Hark is busy (starts Hark when it isn't running) |
+| Middle click | Turn the microphone off or on |
+
+The card has Talk/Stop, Microphone off, Silent replies, New conversation, the wake word (Hey Jarvis, Hey Mycroft, Alexa), and Quit Hark, or Start Hark while it isn't running. Locking the screen closes Hark's microphone until you unlock it.
+
+## Commands
+
+`hark` starts Hark in the background (the launcher entry does the same, and a second start does nothing). The rest drive the running Hark, from a terminal or a keybinding:
+
+| Command | Action |
+| --- | --- |
+| `hark talk` | Listen for a request now, without the wake word |
+| `hark stop` | Stop listening, the agent, and speech |
+| `hark mute` | Turn the microphone off or on |
+| `hark speak` | Read replies aloud, or not |
+| `hark new` | Start a new conversation |
+| `hark wake-word` | Change the wake word |
+| `hark download` | Download the wake word model |
+| `hark retry` | Open the microphone again after it stopped |
+| `hark status` | Print the state as JSON |
+| `hark quit` | Stop Hark |
 
 ## Languages
 
-The window follows Omarchy's language (English, Danish and Dutch so far). Requests can be in any language your dictation backend understands. Set Superwhisper's language to Automatic to mix languages. Replies are spoken with the Piper voice for the language you spoke, so Dutch replies need a Dutch voice (`piper-voices-nl-nl`).
+The bar widget follows Omarchy's language (English, Danish and Dutch so far). Requests can be in any language your dictation backend understands. Set Superwhisper's language to Automatic to mix languages. Replies are spoken with the Piper voice for the language you spoke, so Dutch replies need a Dutch voice (`piper-voices-nl-nl`).
 
 ## Models
 
@@ -42,6 +54,9 @@ On first start Hark offers to download the wake word model (about 4 MB) from ope
 bin/build
 bin/test
 cmake --install build --prefix ~/.local
+mkdir -p ~/.config/omarchy/plugins/jellespijker.hark
+cp -r ~/.local/share/hark/plugin/. ~/.config/omarchy/plugins/jellespijker.hark/
+omarchy bar put jellespijker.hark --section right
 ```
 
 Needs Qt 6, onnxruntime, PipeWire (`pw-record`, `pw-play`), `piper-tts` and its voices, `curl`, and Superwhisper or Voxtype.

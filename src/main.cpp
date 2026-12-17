@@ -1,61 +1,120 @@
 // hark — control the desktop by voice: say the wake word, say what you want,
 // and Omarchy's default agent does it on your screen and answers aloud.
+//
+// `hark` runs it in the background, with no window: its bar widget shows what
+// it is doing, and Omarchy's Voice HUD shows it while you talk. `hark talk`,
+// `hark stop` and the rest send it one command.
 
+#include <QCoreApplication>
 #include <QGuiApplication>
-#include <QIcon>
-#include <QKeySequence>
-#include <QQmlApplicationEngine>
-#include <QQmlContext>
-#include <QQuickStyle>
-#include <QQuickWindow>
+#include <QLocalSocket>
+#include <QProcess>
 #include <QSettings>
 #include <QStandardPaths>
+#include <QTextStream>
 #include <QThread>
-#include <QTimer>
-#include <QUrl>
+
+#include <cstdio>
 
 #include "agent.h"
 #include "backend.h"
+#include "hud.h"
 #include "listener.h"
+#include "server.h"
 #include "speaker.h"
 #include "transcriber.h"
-#include "theme.h"
 #include "translator.h"
 
-int main(int argc, char *argv[]) {
+namespace {
+
+const char *Version = "0.2.0";
+
+const QStringList Commands{"talk", "stop", "mute", "speak", "new", "wake-word", "download", "retry", "status", "quit"};
+
+void usage(FILE *out) {
+    std::fputs("Usage: hark [command]\n"
+               "\n"
+               "Control the desktop by voice: say the wake word, say what you want, and\n"
+               "Omarchy's default agent does it on your screen and answers aloud.\n"
+               "\n"
+               "With no command, hark starts listening in the background; its bar widget\n"
+               "shows what it is doing. The commands drive the running hark:\n"
+               "\n"
+               "  talk        Listen for a request now, without the wake word\n"
+               "  stop        Stop listening, the agent, and speech\n"
+               "  mute        Turn the microphone off or on\n"
+               "  speak       Read replies aloud, or not\n"
+               "  new         Start a new conversation\n"
+               "  wake-word   Change the wake word\n"
+               "  download    Download the wake word model\n"
+               "  retry       Open the microphone again after it stopped\n"
+               "  status      Print the state as JSON\n"
+               "  quit        Stop hark\n",
+               out);
+}
+
+// Sends one command to the running hark and prints its answer.
+int send(const QString &command) {
+    QLocalSocket socket;
+    socket.connectToServer(Server::defaultPath());
+    if (!socket.waitForConnected(1000)) {
+        std::fputs("Hark isn't running. Start it with `hark`.\n", stderr);
+        return 1;
+    }
+    socket.write((command == "status" ? QStringLiteral("state") : command).toUtf8() + '\n');
+    socket.flush();
+    while (!socket.canReadLine()) {
+        if (!socket.waitForReadyRead(3000)) {
+            std::fputs("Hark didn't answer.\n", stderr);
+            return 1;
+        }
+    }
+    const QByteArray reply = socket.readLine().trimmed();
+    if (reply.startsWith("error:")) {
+        std::fprintf(stderr, "%s\n", reply.constData());
+        return 1;
+    }
+    if (command == "status")
+        std::printf("%s\n", reply.constData());
+    return 0;
+}
+
+int run(int argc, char *argv[]) {
+    // hark draws nothing; Qt still needs a platform for the translator's
+    // layout direction, and offscreen needs no display.
+    if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM"))
+        qputenv("QT_QPA_PLATFORM", "offscreen");
     QGuiApplication app(argc, argv);
     app.setApplicationName("hark");
-    // Settings in ~/.config/hark/hark.conf.
     app.setOrganizationName("hark");
-    app.setApplicationVersion("0.1.0");
-
-    // Matches the window to hark.desktop, so the compositor (Wayland app_id)
-    // and the launcher pick up the installed icon. The compiled-in copy covers
-    // a run from build/, and needs qt6-svg's icon engine.
+    app.setApplicationVersion(Version);
     app.setDesktopFileName("hark");
-    app.setWindowIcon(QIcon::fromTheme("hark", QIcon(":/hark.svg")));
 
-    QQuickStyle::setStyle("Material");
-
-    // Installed before anything is translated, and every qsTr() binding is
-    // re-evaluated when the Omarchy language changes.
     Translator translator;
     app.installTranslator(&translator);
-
-    Theme theme;
 
     QSettings settings;
     DictationTranscriber transcriber;
     ClaudeAgent agent(&settings);
-    PiperSpeaker speaker;
+    PiperSpeaker speaker(QStringLiteral("/usr/share/piper-voices"), &settings);
     const QString models = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/hark/models";
     Backend backend(&settings, &transcriber, &agent, &speaker, models);
     backend.setLanguage(translator.language());
     QObject::connect(&translator, &Translator::changed, &backend,
                      [&] { backend.setLanguage(translator.language()); });
 
+    Server server(&backend);
+    QString error;
+    if (!server.listen(Server::defaultPath(), &error)) {
+        std::fprintf(stderr, "%s\n", qPrintable(error));
+        // A second start is not an error: hark is running, as asked.
+        return error.startsWith("Hark is already running") ? 0 : 1;
+    }
+    QObject::connect(&server, &Server::quitRequested, &app, &QCoreApplication::quit, Qt::QueuedConnection);
+    Hud hud(&backend);
+
     // The microphone and the wake word run on a thread of their own, so the
-    // models never hold up the window, and the window never drops audio.
+    // models never hold up the rest, and nothing else ever drops audio.
     QThread audio;
     audio.setObjectName("audio");
     auto *listener = new Listener;
@@ -70,54 +129,36 @@ int main(int argc, char *argv[]) {
     QObject::connect(listener, &Listener::nothingHeard, &backend, &Backend::onNothingHeard);
     QObject::connect(listener, &Listener::microphoneFailed, &backend, &Backend::onMicrophoneFailed);
     audio.start();
-
-    Backend::registerQmlTypes();
-    QQmlApplicationEngine engine;
-    QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);
-    engine.rootContext()->setContextProperty("translator", &translator);
-    engine.rootContext()->setContextProperty("theme", &theme);
-    engine.rootContext()->setContextProperty("backend", &backend);
-    engine.load(QUrl("qrc:/Main.qml"));
-    if (engine.rootObjects().isEmpty())
-        return 1;
-
-    // A look at the window never opens the microphone.
-    if (qEnvironmentVariableIsEmpty("OMARCHY_LOOK_SCREENSHOT"))
-        backend.start();
-
-    // `omarchy agent look app` runs the app offscreen with these set, to see
-    // the window without a display: size it to OMARCHY_LOOK_SIZE when given,
-    // press the keys in OMARCHY_LOOK_KEYS through the window's Shortcuts,
-    // save it once it has settled, and quit.
-    if (const QString shot = qEnvironmentVariable("OMARCHY_LOOK_SCREENSHOT"); !shot.isEmpty()) {
-        const QStringList size = qEnvironmentVariable("OMARCHY_LOOK_SIZE").split('x');
-        if (auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst()); window && size.size() == 2)
-            window->resize(size[0].toInt(), size[1].toInt());
-        const QStringList keys = qEnvironmentVariable("OMARCHY_LOOK_KEYS").split(' ', Qt::SkipEmptyParts);
-        for (int i = 0; i < keys.size(); ++i) {
-            QTimer::singleShot(800 + i * 300, &app, [&engine, key = QKeySequence(keys[i])] {
-                for (QObject *shortcut : engine.rootObjects().constFirst()->findChildren<QObject *>()) {
-                    if (qstrcmp(shortcut->metaObject()->className(), "QQuickShortcut") == 0
-                        && shortcut->property("enabled").toBool()
-                        && QKeySequence(shortcut->property("sequence").toString()) == key) {
-                        QMetaObject::invokeMethod(shortcut, "activated");
-                        break;
-                    }
-                }
-            });
-        }
-        const int delay = qEnvironmentVariableIsSet("OMARCHY_LOOK_DELAY_MS") ? qEnvironmentVariableIntValue("OMARCHY_LOOK_DELAY_MS") : 1500;
-        QTimer::singleShot(800 + keys.size() * 300 + delay, &app, [&engine, shot] {
-            if (auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst()))
-                window->grabWindow().save(shot);
-            QCoreApplication::quit();
-        });
-    }
+    backend.start();
 
     const int result = app.exec();
-    // Close the microphone before the backend it reports to goes away.
+    // Close the microphone and the HUD before what they report to goes away.
+    backend.stop();
+    QProcess::execute("omarchy-shell", {"-q", "voice", "close"});
     QMetaObject::invokeMethod(listener, "setMode", Qt::BlockingQueuedConnection, Q_ARG(int, Listener::Off), Q_ARG(int, 0));
     audio.quit();
     audio.wait();
     return result;
+}
+
+} // namespace
+
+int main(int argc, char *argv[]) {
+    const QString first = argc > 1 ? QString::fromLocal8Bit(argv[1]) : QString();
+    if (first == "--help" || first == "-h" || first == "help") {
+        usage(stdout);
+        return 0;
+    }
+    if (first == "--version") {
+        std::printf("hark %s\n", Version);
+        return 0;
+    }
+    if (first.isEmpty() || first == "run")
+        return run(argc, argv);
+    if (!Commands.contains(first) || argc > 2) {
+        usage(stderr);
+        return 2;
+    }
+    QCoreApplication app(argc, argv);
+    return send(first);
 }

@@ -3,7 +3,6 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
-#include <QQmlEngine>
 #include <QRegularExpression>
 
 #include <utility>
@@ -26,11 +25,6 @@ QString normalized(const QString &text) {
 }
 
 } // namespace
-
-void Backend::registerQmlTypes() {
-    qmlRegisterUncreatableType<Backend>("hark", 1, 0, "Backend", QStringLiteral("hark makes its own"));
-    qmlRegisterUncreatableType<Conversation>("hark", 1, 0, "Conversation", QStringLiteral("hark makes its own"));
-}
 
 const QList<Backend::WakeWordModel> &Backend::wakeWords() {
     // The phrases openWakeWord publishes models for. They are names, so they
@@ -122,7 +116,7 @@ void Backend::update() {
         next = Speaking;
     else if (m_working)
         next = Working;
-    else if (m_muted)
+    else if (m_muted || m_locked)
         next = Muted;
     else if (!m_wakeReady)
         next = NoWakeWord;
@@ -149,8 +143,10 @@ void Backend::listen(int mode, int startTimeoutMs) {
     } else {
         m_hearing = false;
     }
-    if (m_muted)
+    if (m_muted || m_locked) {
         mode = Listener::Off;
+        m_hearing = false;
+    }
     // Without the wake word, the microphone stays closed between requests.
     if (mode == Listener::Wake && !m_wakeReady)
         mode = Listener::Off;
@@ -340,6 +336,15 @@ void Backend::stop() {
     if (any)
         m_conversation.add(Conversation::Note, {}, Conversation::Stopped);
     update();
+}
+
+void Backend::setLocked(bool locked) {
+    if (m_locked == locked)
+        return;
+    m_locked = locked;
+    if (locked)
+        stop();
+    listen(Listener::Wake);
 }
 
 void Backend::toggleMute() {

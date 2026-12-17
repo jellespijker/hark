@@ -44,9 +44,6 @@ public:
     static constexpr int FollowUpMs = 8000;
     static constexpr int TalkMs = 6000;
 
-    // Makes Backend's and Conversation's enums known to QML as `import hark`.
-    static void registerQmlTypes();
-
     Backend(QSettings *settings, Transcriber *transcriber, Agent *agent, Speaker *speaker, const QString &models,
             QObject *parent = nullptr);
 
@@ -80,6 +77,10 @@ public:
     Q_INVOKABLE void newConversation();
     Q_INVOKABLE void nextWakeWord();
     Q_INVOKABLE void downloadModels();
+    // While the screen is locked the microphone stays closed, so speech in
+    // the room can't drive a desktop no one is at.
+    void setLocked(bool locked);
+    bool locked() const { return m_locked; }
 
 public slots:
     void onWakeWordLoaded(bool ok, const QString &problem);
@@ -133,6 +134,7 @@ private:
     // The capture began with the wake word, and hasn't been listened past yet.
     bool m_fromWake = false;
     bool m_speak = true;
+    bool m_locked = false;
     double m_level = 0;
     QStringList m_queue;
     QString m_lastHeard;

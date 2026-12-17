@@ -7,7 +7,13 @@
 #include <QJsonObject>
 #include <QRegularExpression>
 
-PiperSpeaker::PiperSpeaker(const QString &voices, QObject *parent) : Speaker(parent), m_voices(voices) {}
+PiperSpeaker::PiperSpeaker(const QString &voices, QSettings *settings, QObject *parent)
+    : Speaker(parent), m_voices(voices), m_settings(settings) {
+    if (m_settings) {
+        const QStringList broken = m_settings->value("brokenVoices").toStringList();
+        m_broken = QSet<QString>(broken.begin(), broken.end());
+    }
+}
 
 PiperSpeaker::~PiperSpeaker() {
     stop();
@@ -114,6 +120,11 @@ void PiperSpeaker::say(const QString &text, const QString &language) {
         if (exitCode != 0 || status != QProcess::NormalExit) {
             // Try the reply again with the next voice, until none is left.
             m_broken.insert(voice);
+            if (m_settings) {
+                QStringList broken(m_broken.begin(), m_broken.end());
+                broken.sort();
+                m_settings->setValue("brokenVoices", broken);
+            }
             if (!voiceFor(language).isEmpty() || !voiceFor("en").isEmpty()) {
                 piper->disconnect(this);
                 player->disconnect(this);

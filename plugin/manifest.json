@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "jellespijker.hark",
+  "name": "Hark",
+  "version": "0.2.0",
+  "author": "Jelle Spijker",
+  "license": "MIT",
+  "description": "Control the desktop by voice: wake word, dictation, and the default agent",
+  "kinds": ["bar-widget"],
+  "entryPoints": { "barWidget": "BarWidget.qml" },
+  "barWidget": {
+    "displayName": "Hark",
+    "description": "Voice control: shows what Hark hears and does, and drives it",
+    "category": "Tools",
+    "aliases": ["voice", "wake word", "agent", "accessibility", "speech"],
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

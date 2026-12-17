@@ -4,6 +4,7 @@
 #include <QPointer>
 #include <QProcess>
 #include <QSet>
+#include <QSettings>
 
 // Reads a reply aloud. Abstract, so tests can stand in for it.
 class Speaker : public QObject {
@@ -24,7 +25,9 @@ class PiperSpeaker : public Speaker {
     Q_OBJECT
 
 public:
-    explicit PiperSpeaker(const QString &voices = QStringLiteral("/usr/share/piper-voices"), QObject *parent = nullptr);
+    // With settings, the voices that crashed are remembered across runs.
+    explicit PiperSpeaker(const QString &voices = QStringLiteral("/usr/share/piper-voices"), QSettings *settings = nullptr,
+                          QObject *parent = nullptr);
     ~PiperSpeaker() override;
 
     void say(const QString &text, const QString &language) override;
@@ -42,7 +45,9 @@ private:
     QPointer<QProcess> m_piper;
     QPointer<QProcess> m_player;
     QByteArray m_errors;
-    // Voices that aborted this session. Some of Piper's voices lack sounds
-    // their own language uses, and abort on them every time.
+    // Voices that aborted. Some of Piper's voices lack sounds their own
+    // language uses and abort on them every time, and each abort is a crash
+    // the desktop reports, so one is never tried again.
     QSet<QString> m_broken;
+    QSettings *m_settings = nullptr;
 };

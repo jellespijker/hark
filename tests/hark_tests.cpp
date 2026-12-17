@@ -2,20 +2,17 @@
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QLocalServer>
 #include <QLocalSocket>
-#include <QQmlApplicationEngine>
-#include <QQmlContext>
-#include <QQuickItem>
-#include <QQuickStyle>
-#include <QQuickWindow>
 #include <QRegularExpression>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QtTest>
 
 #include "backend.h"
-#include "theme.h"
+#include "hud.h"
+#include "server.h"
+#include <QJsonArray>
+#include <QLocalSocket>
 #include "translator.h"
 #include "agent.h"
 #include "conversation.h"
@@ -31,33 +28,6 @@ namespace {
 bool write(const QString &path, const QByteArray &contents) {
     QFile file(path);
     return file.open(QIODevice::WriteOnly) && file.write(contents) == contents.size();
-}
-
-int lines(const QString &path) {
-    QFile file(path);
-    return file.open(QIODevice::ReadOnly) ? file.readAll().count('\n') : 0;
-}
-
-// The window's item with this objectName. What a Repeater, ListView or Loader
-// makes isn't a QObject child of the window, so findChild never finds it; walk
-// the items instead. Popups aren't items: find those with findChild.
-QQuickItem *item(QQuickItem *from, const QString &name) {
-    for (auto *child : from->childItems()) {
-        if (child->objectName() == name)
-            return child;
-        if (auto *found = item(child, name))
-            return found;
-    }
-    return nullptr;
-}
-
-// A hyprctl that answers with response.json beside it and counts its calls.
-QString fakeHyprctl(const QString &directory) {
-    const QString command = directory + "/hyprctl";
-    write(command, "#!/bin/bash\necho >> '" + directory.toUtf8() + "/calls'\ncat '" + directory.toUtf8()
-                       + "/response.json'\n");
-    QFile::setPermissions(command, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
-    return command;
 }
 
 QJsonObject readCatalog(const QString &path) {
@@ -278,10 +248,6 @@ class HarkTests : public QObject {
     Q_OBJECT
 
 private slots:
-    void initTestCase() {
-        QQuickStyle::setStyle("Material");
-        Backend::registerQmlTypes();
-    }
 
     void requestLeavesOutTheWakePhrase() {
         Harness h;
@@ -748,13 +714,15 @@ private slots:
             QVERIFY(QDir(voices.path()).mkpath(QFileInfo(voice).path()));
             QVERIFY(write(voices.filePath(voice), "x"));
         }
-        // Aborts with the alex voice, as Piper does on a sound it lacks, and
-        // notes which voice spoke otherwise.
-        script(bin.filePath("piper-tts"), "case \"$2\" in *alex*) kill -ABRT $$ ;; esac\n"
+        // Fails with the alex voice, as Piper aborts on a sound it lacks (with
+        // abort's exit code, not a real abort, which would leave a core dump
+        // the desktop reports as a crash), and notes which voice spoke otherwise.
+        script(bin.filePath("piper-tts"), "case \"$2\" in *alex*) exit 134 ;; esac\n"
                                           "read -r line; echo \"$2\" > '" + bin.filePath("used").toUtf8() + "'\n");
         script(bin.filePath("pw-play"), "while read -r line; do :; done\n");
         OnlyPath path(bin.path());
-        PiperSpeaker speaker(voices.path());
+        QSettings settings(bin.filePath("hark.conf"), QSettings::IniFormat);
+        PiperSpeaker speaker(voices.path(), &settings);
         QVERIFY(speaker.voiceFor("nl").endsWith("nl_NL-alex-medium.onnx"));
         QSignalSpy finished(&speaker, &Speaker::finished);
         QSignalSpy failed(&speaker, &Speaker::failed);
@@ -765,6 +733,9 @@ private slots:
         QVERIFY(used.open(QIODevice::ReadOnly));
         QVERIFY(used.readAll().trimmed().endsWith("nl_NL-mls-medium.onnx"));
         QVERIFY(speaker.voiceFor("nl").endsWith("nl_NL-mls-medium.onnx"));
+        // A later run doesn't try the broken voice again.
+        PiperSpeaker later(voices.path(), &settings);
+        QVERIFY(later.voiceFor("nl").endsWith("nl_NL-mls-medium.onnx"));
     }
 
     void speakerSaysPlainWords() {
@@ -804,77 +775,6 @@ private slots:
         QVERIFY(!wake.load(dir.path(), dir.filePath("hey_jarvis_v0.1.onnx"), &error));
         QCOMPARE(error, QString("melspectrogram.onnx"));
         QVERIFY(!wake.loaded());
-    }
-
-    void themeFallsBack() {
-        QTemporaryDir dir;
-        Theme theme(dir.path());
-        QCOMPARE(theme.accent(), QColor("#FFD60A"));
-        QCOMPARE(theme.accentForeground(), QColor("black"));
-        QVERIFY(!theme.light());
-        QCOMPARE(theme.radius(), 0);
-    }
-
-    void themeReadsThePalette() {
-        QTemporaryDir dir;
-        QVERIFY(QDir(dir.path()).mkpath("theme"));
-        QVERIFY(write(dir.path() + "/theme/colors.toml", "mode = \"light\"\n"
-                                                         "theme_type = \"dark\"\n"
-                                                         "accent = \"#112233\"\n"
-                                                         "bg = #fafafa # paper\n"
-                                                         "foreground = '#202020'\n"
-                                                         "color1 = \"#aa0000\"\n"));
-
-        Theme theme(dir.path());
-        QCOMPARE(theme.accent(), QColor("#112233"));
-        QCOMPARE(theme.accentForeground(), QColor("white"));
-        QCOMPARE(theme.background(), QColor("#fafafa"));
-        QCOMPARE(theme.foreground(), QColor("#202020"));
-        QCOMPARE(theme.colors().value("red").value<QColor>(), QColor("#aa0000"));
-        QVERIFY(theme.light());
-    }
-
-    void themeAsksHyprlandAgainOnlyWhenItReloads() {
-        // The fake Hyprland lives outside the theme directory, whose changes
-        // the Theme also follows.
-        QTemporaryDir dir, hypr;
-        const QString command = fakeHyprctl(hypr.path());
-        QVERIFY(write(hypr.filePath("response.json"), "{\"int\":4}"));
-        QLocalServer events;
-        QVERIFY(events.listen(hypr.filePath("events.sock")));
-
-        // Once on start, and once more when the event socket connects.
-        Theme theme(dir.path(), nullptr, command, events.fullServerName());
-        QTRY_VERIFY(events.hasPendingConnections());
-        QLocalSocket *hyprland = events.nextPendingConnection();
-        QTRY_COMPARE(lines(hypr.filePath("calls")), 2);
-        QTRY_COMPARE(theme.radius(), 4);
-
-        QVERIFY(write(hypr.filePath("response.json"), "{\"int\":10}"));
-        QTest::qWait(300);
-        QCOMPARE(lines(hypr.filePath("calls")), 2);
-        // Events arrive in pieces; only a whole configreloaded line counts.
-        hyprland->write("activewindow>>kitty,~\nconfigrel");
-        hyprland->flush();
-        QTest::qWait(100);
-        QCOMPARE(lines(hypr.filePath("calls")), 2);
-        hyprland->write("oaded>>\n");
-        QTRY_COMPARE(theme.radius(), 10);
-        QCOMPARE(lines(hypr.filePath("calls")), 3);
-    }
-
-    void themeReachesHyprlandOnceItListens() {
-        QTemporaryDir dir, hypr;
-        const QString command = fakeHyprctl(hypr.path());
-        QVERIFY(write(hypr.filePath("response.json"), "{\"int\":4}"));
-        Theme theme(dir.path(), nullptr, command, hypr.filePath("events.sock"));
-        QTRY_COMPARE(theme.radius(), 4);
-
-        QVERIFY(write(hypr.filePath("response.json"), "{\"int\":8}"));
-        QLocalServer events;
-        QVERIFY(events.listen(hypr.filePath("events.sock")));
-        QTRY_VERIFY_WITH_TIMEOUT(events.hasPendingConnections(), 5000);
-        QTRY_COMPARE(theme.radius(), 8);
     }
 
     void translatorFallsBackToEnglish() {
@@ -926,7 +826,7 @@ private slots:
         // en.json is what translators work from: every text the sources
         // translate is in it, as itself or, when counted, as its English
         // plural forms, and nothing else is.
-        const QString sources = QFileInfo(QFINDTESTDATA("../src/Main.qml")).absolutePath();
+        const QString sources = QFileInfo(QFINDTESTDATA("../src/main.cpp")).absolutePath();
         QStringList problems;
         const QMap<QString, bool> used = translatables(sources, &problems);
         const QJsonObject english = readCatalog(sources + "/i18n/en.json");
@@ -993,78 +893,124 @@ private slots:
         QVERIFY2(problems.isEmpty(), qPrintable(problems.join('\n')));
     }
 
-    void windowShowsWhatHarkIsDoing() {
-        // A temp language and theme, so the test never depends on the desktop's.
-        QTemporaryDir dir;
-        Translator translator(dir.path() + "/language");
-        QCoreApplication::installTranslator(&translator);
-        Theme theme(dir.path());
+    void serverTakesCommands() {
         Harness h;
-
-        QQmlApplicationEngine engine;
-        QStringList warnings;
-        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
-            for (const auto &error : errors)
-                warnings << error.toString();
-        });
-        engine.rootContext()->setContextProperty("translator", &translator);
-        engine.rootContext()->setContextProperty("theme", &theme);
-        engine.rootContext()->setContextProperty("backend", &h.backend);
-        engine.load(QUrl("qrc:/Main.qml"));
-        QVERIFY(!engine.rootObjects().isEmpty());
-        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
-        QVERIFY(window);
-        QVERIFY(QTest::qWaitForWindowExposed(window));
-        window->requestActivate();
-        QVERIFY(QTest::qWaitForWindowActive(window));
-
-        auto *headline = item(window->contentItem(), "headline");
-        QVERIFY(headline);
-        QCOMPARE(headline->property("text").toString(), QString("Say “Hey Jarvis”"));
-
-        // Space listens without the wake word; Escape stops listening.
-        QTest::keyClick(window, Qt::Key_Space);
+        Server server(&h.backend);
+        QCOMPARE(server.command("talk"), QString("ok"));
         QCOMPARE(h.lastMode(), int(Listener::Capture));
-        QCOMPARE(headline->property("text").toString(), QString("Listening…"));
-        QTest::keyClick(window, Qt::Key_Escape);
+        QCOMPARE(server.command("stop"), QString("ok"));
         QCOMPARE(h.lastMode(), int(Listener::Wake));
+        QCOMPARE(server.command("mute"), QString("ok"));
+        QVERIFY(h.backend.muted());
+        QCOMPARE(server.command("speak"), QString("ok"));
+        QVERIFY(!h.backend.speak());
+        QSignalSpy quit(&server, &Server::quitRequested);
+        QCOMPARE(server.command("quit"), QString("ok"));
+        QCOMPARE(quit.size(), 1);
+        QVERIFY(server.command("rm -rf /").startsWith("error: unknown command"));
+    }
 
+    void serverDescribesTheState() {
+        Harness h;
+        Server server(&h.backend);
         h.say("open Firefox");
-        QCOMPARE(headline->property("text").toString(), QString("Working on it…"));
         emit h.agent.step("omarchy agent computer launch --foreground firefox");
+        QJsonObject state = server.state();
+        QCOMPARE(state.value("state").toString(), QString("working"));
+        QCOMPARE(state.value("wakePhrase").toString(), QString("Hey Jarvis"));
+        QCOMPARE(state.value("problem").toString(), QString());
+        const QJsonArray entries = state.value("entries").toArray();
+        QCOMPARE(entries.size(), 2);
+        QCOMPARE(entries.at(0).toObject().value("kind").toString(), QString("you"));
+        QCOMPARE(entries.at(1).toObject().value("kind").toString(), QString("step"));
+        h.backend.stop();
+        state = server.state();
+        QCOMPARE(state.value("entries").toArray().last().toObject().value("note").toString(), QString("stopped"));
+        emit h.transcriber.failed(Transcriber::Unsupported, "hex");
+        QCOMPARE(server.state().value("problem").toString(), QString("dictationUnsupported"));
+        // The widget shows only the latest entries.
+        for (int i = 0; i < 30; ++i)
+            h.backend.conversation()->add(Conversation::Step, QString::number(i));
+        QCOMPARE(server.state().value("entries").toArray().size(), 20);
+    }
+
+    void serverPushesChangesToSubscribers() {
+        Harness h;
+        QTemporaryDir dir;
+        Server server(&h.backend);
+        QString error;
+        QVERIFY2(server.listen(dir.filePath("hark.sock"), &error), qPrintable(error));
+        // Only this user can reach the socket that drives the desktop.
+        QCOMPARE(QFileInfo(dir.filePath("hark.sock")).permissions() & (QFile::ReadOther | QFile::WriteOther | QFile::ReadGroup | QFile::WriteGroup),
+                 QFile::Permissions());
+
+        QLocalSocket client;
+        client.connectToServer(dir.filePath("hark.sock"));
+        QVERIFY(client.waitForConnected(1000));
+        client.write("subscribe\n");
+        QTRY_VERIFY(client.canReadLine());
+        QCOMPARE(QJsonDocument::fromJson(client.readLine()).object().value("state").toString(), QString("waiting"));
+
+        client.write("talk\n");
+        QTRY_VERIFY(client.canReadLine());
+        QStringList lines;
+        QTRY_VERIFY([&] {
+            while (client.canReadLine())
+                lines << QString::fromUtf8(client.readLine()).trimmed();
+            return lines.contains("ok") && std::any_of(lines.begin(), lines.end(), [](const QString &l) {
+                return QJsonDocument::fromJson(l.toUtf8()).object().value("state").toString() == "hearing";
+            });
+        }());
+
+        // A second hark finds the first and steps aside.
+        Harness other;
+        Server second(&other.backend);
+        QVERIFY(!second.listen(dir.filePath("hark.sock"), &error));
+        QCOMPARE(error, QString("Hark is already running."));
+    }
+
+    void lockingClosesTheMicrophone() {
+        Harness h;
+        h.say("open Firefox");
+        h.backend.setLocked(true);
+        QCOMPARE(h.agent.cancels, 1);
+        QCOMPARE(h.lastMode(), int(Listener::Off));
+        QCOMPARE(h.backend.state(), Backend::Muted);
+        // Nothing opens it while locked, not even talk.
+        h.backend.talk();
+        QCOMPARE(h.lastMode(), int(Listener::Off));
+        h.backend.setLocked(false);
+        QCOMPARE(h.lastMode(), int(Listener::Wake));
+        QCOMPARE(h.backend.state(), Backend::Waiting);
+    }
+
+    void hudFollowsHark() {
+        QTemporaryDir bin;
+        script(bin.filePath("omarchy-shell"), "printf '%s\\n' \"$*\" >> '" + bin.filePath("calls").toUtf8() + "'\n");
+        Harness h;
+        Hud hud(&h.backend, {bin.filePath("omarchy-shell"), "-q", "voice"});
+        auto calls = [&] {
+            QFile file(bin.filePath("calls"));
+            return file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.readAll()).split('\n', Qt::SkipEmptyParts) : QStringList();
+        };
+
+        h.backend.onWoke();
+        QCOMPARE(hud.payload().value("phase").toString(), QString("listening"));
+        QTRY_COMPARE(calls().size(), 1);
+        QVERIFY(calls().constLast().startsWith("-q voice update "));
+        h.backend.onCaptured(QByteArray(3200, '\0'));
+        QCOMPARE(hud.payload().value("phase").toString(), QString("thinking"));
+        emit h.transcriber.transcribed("open Firefox", "en");
+        // Out of the way while the agent works on the screen.
+        QVERIFY(hud.payload().isEmpty());
+        QTRY_VERIFY(calls().constLast() == "-q voice close");
         emit h.agent.replied("Firefox is open.");
-        auto *log = item(window->contentItem(), "log");
-        // The Escape above left a note that it stopped.
-        QTRY_COMPARE(log->property("count").toInt(), 4);
-        QCOMPARE(headline->property("text").toString(), QString("Speaking…"));
+        QCOMPARE(hud.payload().value("phase").toString(), QString("speaking"));
+        QCOMPARE(hud.payload().value("assistant_text").toString(), QString("Firefox is open."));
+        QCOMPARE(hud.payload().value("user_text").toString(), QString("open Firefox"));
+        QTRY_VERIFY(calls().constLast().contains("\"speaking\""));
         emit h.speaker.finished();
-
-        QTest::keyClick(window, Qt::Key_M);
-        QCOMPARE(headline->property("text").toString(), QString("The microphone is off"));
-        QTest::keyClick(window, Qt::Key_M);
-
-        // A problem shows with its fix.
-        h.backend.onWakeWordLoaded(false, "hey_jarvis_v0.1.onnx");
-        auto *problem = item(window->contentItem(), "problem");
-        QVERIFY(problem->isVisible());
-        QCOMPARE(headline->property("text").toString(), QString("The wake word isn't ready"));
-
-        auto *help = window->findChild<QObject *>("help");
-        QTest::keyClick(window, '?');
-        QTRY_VERIFY(help->property("opened").toBool());
-        QTest::keyClick(window, Qt::Key_Escape);
-        QTRY_VERIFY(!help->property("visible").toBool());
-
-        // Quitting while the agent works asks first.
-        h.say("open the calendar");
-        auto *quitAsk = window->findChild<QObject *>("quitAsk");
-        QTest::keyClick(window, Qt::Key_Q);
-        QTRY_VERIFY(quitAsk->property("opened").toBool());
-        QTest::keyClick(window, Qt::Key_Escape);
-        QTRY_VERIFY(!quitAsk->property("visible").toBool());
-
-        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
-        QCoreApplication::removeTranslator(&translator);
+        QTRY_VERIFY(calls().constLast() == "-q voice close");
     }
 };
 

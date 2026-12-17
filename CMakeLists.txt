@@ -9,7 +9,7 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 
-find_package(Qt6 REQUIRED COMPONENTS Core Gui Network Qml Quick QuickControls2 DBus Test)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Network Test)
 # openWakeWord's models run on onnxruntime, which Arch packages with a
 # pkg-config file.
 find_package(PkgConfig REQUIRED)
@@ -22,14 +22,14 @@ list(REMOVE_ITEM hark_sources ${CMAKE_SOURCE_DIR}/src/main.cpp)
 add_library(hark_core STATIC ${hark_sources})
 target_include_directories(hark_core PUBLIC src)
 target_link_libraries(hark_core PUBLIC
-  Qt6::Core Qt6::Gui Qt6::Network Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::DBus
+  Qt6::Core Qt6::Gui Qt6::Network
   PkgConfig::ONNXRUNTIME)
 target_compile_options(hark_core PUBLIC -Wall -Wextra)
 
 add_executable(hark src/main.cpp src/resources.qrc)
 target_link_libraries(hark PRIVATE hark_core)
 
-# The tests load the real Main.qml, so they carry the resources too.
+# The tests read the compiled-in catalogs, so they carry the resources too.
 enable_testing()
 add_executable(hark_tests tests/hark_tests.cpp src/resources.qrc)
 target_link_libraries(hark_tests PRIVATE hark_core Qt6::Test)
@@ -49,3 +49,6 @@ install(TARGETS hark RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES share/hark.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 install(FILES share/hark.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
 install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/hark)
+# The bar widget. The shell loads plugins only from ~/.config/omarchy/plugins,
+# and refuses a symlinked folder, so it is copied there (see the README).
+install(DIRECTORY plugin/ DESTINATION ${CMAKE_INSTALL_DATADIR}/hark/plugin)
