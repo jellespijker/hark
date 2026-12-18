@@ -1,0 +1,53 @@
+# Maintainer: Jelle Spijker
+
+pkgname=hark-git
+pkgver=0.2.0
+pkgrel=1
+pkgdesc="Control the Omarchy desktop by voice: a wake word, Omarchy's dictation and its default agent"
+arch=('x86_64' 'aarch64')
+url='https://github.com/jellespijker/hark'
+license=('MIT')
+provides=('hark')
+conflicts=('hark')
+# ONNX Runtime runs the wake word; PipeWire records the microphone and plays
+# the replies; curl fetches the wake word models, which are no part of the
+# package (they are CC BY-NC-SA) and come on first start.
+depends=(
+  'curl'
+  'gcc-libs'
+  'glibc'
+  'onnxruntime-cpu'
+  'pipewire-audio'
+  'qt6-base'
+)
+optdepends=(
+  'piper-tts: read replies aloud (1.9 or later speaks every Dutch voice)'
+  'piper-voices-en-us: English voices'
+  'piper-voices-nl-nl: Dutch voices'
+)
+makedepends=('cmake' 'gcc' 'git' 'make' 'pkgconf')
+# The tests run under a session bus of their own, and fetch the wake word
+# models with curl.
+checkdepends=('dbus')
+source=("$pkgname::git+https://github.com/jellespijker/hark.git")
+sha256sums=('SKIP')
+
+pkgver() {
+  cd "$srcdir/$pkgname"
+  printf '0.2.0.r%s.%s' "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+}
+
+build() {
+  cd "$srcdir/$pkgname"
+  ./bin/build
+}
+
+check() {
+  cd "$srcdir/$pkgname"
+  QT_QPA_PLATFORM=offscreen dbus-run-session -- ctest --test-dir build --output-on-failure
+}
+
+package() {
+  cd "$srcdir/$pkgname"
+  DESTDIR="$pkgdir" cmake --install build --prefix /usr
+}
